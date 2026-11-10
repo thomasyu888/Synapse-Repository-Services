@@ -115,6 +115,7 @@ import org.sagebionetworks.repo.model.limits.ProjectStorageLocationUsage;
 import org.sagebionetworks.repo.model.message.TransactionalMessenger;
 import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalObjectStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ProjectSettingsType;
 import org.sagebionetworks.repo.model.project.ProxyStorageLocationSettings;
@@ -1410,6 +1411,47 @@ public class FileHandleManagerImplTest {
 		assertEquals(externalS3StorageLocationId, result.getStorageLocationId());
 	}
 	
+	@Test
+	public void testCreateExternalS3FileHandleWithR2Location(){
+		ExternalR2StorageLocationSetting r2StorageLocationSetting = new ExternalR2StorageLocationSetting()
+				.setEndpointUrl("https://c6f0385635f2d7cd6dbab33653562fee.us.r2.cloudflarestorage.com")
+				.setBucket(bucket)
+				.setCreatedBy(mockUser.getId())
+				.setStorageLocationId(externalS3StorageLocationId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(r2StorageLocationSetting);
+		when(mockFileHandleDao.createFile(externals3FileHandle)).thenReturn(externals3FileHandle);
+		ObjectMetadata mockMeta = mock(ObjectMetadata.class);
+		when(mockS3Client.getObjectMetadata(bucket, key)).thenReturn(mockMeta);
+		when(mockMeta.getContentLength()).thenReturn(fileSize);
+
+		// call under test
+		S3FileHandle result = manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+
+		assertEquals(mockUser.getId().toString(), result.getCreatedBy());
+		assertEquals(fileSize, result.getContentSize());
+		assertEquals(bucket, result.getBucketName());
+		assertEquals(externalS3StorageLocationId, result.getStorageLocationId());
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithR2LocationOfOtherUser(){
+		ExternalR2StorageLocationSetting r2StorageLocationSetting = new ExternalR2StorageLocationSetting()
+				.setEndpointUrl("https://c6f0385635f2d7cd6dbab33653562fee.us.r2.cloudflarestorage.com")
+				.setBucket(bucket)
+				.setCreatedBy(mockUser.getId() + 1)
+				.setStorageLocationId(externalS3StorageLocationId);
+		when(mockStorageLocationDao.get(externalS3StorageLocationId)).thenReturn(r2StorageLocationSetting);
+
+		String message = assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertEquals("Only the creator of ExternalR2StorageLocationSetting.id=" + externalS3StorageLocationId
+				+ " can create an external S3FileHandle with storageLocationId = " + externalS3StorageLocationId, message);
+		verify(mockFileHandleDao, never()).createFile(any());
+	}
+
 	@Test
 	public void testCreateExternalS3FileHandleNullMD5(){
 		externals3FileHandle.setContentMd5(null);
@@ -2987,6 +3029,33 @@ public class FileHandleManagerImplTest {
 		assertEquals(BASE_KEY, externalS3UploadDestination.getBaseKey());
 		assertEquals(bucket, externalS3UploadDestination.getBucket());
 		assertTrue(externalS3UploadDestination.getStsEnabled());
+	}
+
+	@Test
+	public void testGetUploadDestinationWithExternalR2() {
+		Long r2StorageLocationId = 988L;
+		ExternalR2StorageLocationSetting r2StorageLocationSetting = new ExternalR2StorageLocationSetting()
+				.setEndpointUrl("https://c6f0385635f2d7cd6dbab33653562fee.us.r2.cloudflarestorage.com")
+				.setBucket(bucket)
+				.setBaseKey(BASE_KEY)
+				.setBanner(BANNER)
+				.setUploadType(UploadType.S3)
+				.setStorageLocationId(r2StorageLocationId);
+		when(mockStorageLocationDao.get(r2StorageLocationId)).thenReturn(r2StorageLocationSetting);
+		when(mockNodeManager.getNodePath(mockUser, PARENT_ENTITY_ID)).thenReturn(PARENT_ENTITY_PATH);
+		doAnswer(returnsFirstArg()).when(manager).includeProjectStorageLocationUsage(any(), eq(PARENT_ENTITY_PATH));
+
+		// call under test
+		UploadDestination result = manager.getUploadDestination(mockUser, PARENT_ENTITY_ID, r2StorageLocationId);
+
+		ExternalS3UploadDestination expected = new ExternalS3UploadDestination()
+				.setBucket(bucket)
+				.setEndpointUrl("https://c6f0385635f2d7cd6dbab33653562fee.us.r2.cloudflarestorage.com")
+				.setBaseKey(BASE_KEY)
+				.setBanner(BANNER)
+				.setUploadType(UploadType.S3)
+				.setStorageLocationId(r2StorageLocationId);
+		assertEquals(expected, result);
 	}
 
 	@Test

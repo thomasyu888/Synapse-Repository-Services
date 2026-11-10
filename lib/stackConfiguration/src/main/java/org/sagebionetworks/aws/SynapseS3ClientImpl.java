@@ -45,6 +45,7 @@ import org.apache.commons.collections4.map.PassiveExpiringMap;
 import java.io.File;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +55,9 @@ import java.util.concurrent.TimeUnit;
  * 
  * This is a facade for AmazonS3 (Amazon's S3 Client), exposing just the methods used by Synapse
  * and, in each method, doing the job of figuring out which region the given bucket is in, 
- * so that the S3 Client for that region is used.
+ * so that the S3 Client for that region is used. Buckets known to the {@link S3CompatibleBucketResolver}
+ * (Cloudflare R2 buckets linked to Synapse) use the client it gives instead, and the few requests R2 does not
+ * accept as AWS does are adapted for it.
  * 
  */
 public class SynapseS3ClientImpl implements SynapseS3Client {
@@ -63,13 +66,22 @@ public class SynapseS3ClientImpl implements SynapseS3Client {
 
 	private Map<String, Region> bucketLocation;
 
+	private S3CompatibleBucketResolver compatibleBucketResolver = bucketName -> null;
+
 	public SynapseS3ClientImpl(Map<Region, AmazonS3> regionSpecificClients) {
 		this.regionSpecificClients=regionSpecificClients;
 		bucketLocation = Collections.synchronizedMap(new PassiveExpiringMap<>(1, TimeUnit.HOURS));
 	}
 	
+	@Override
+	public void setS3CompatibleBucketResolver(S3CompatibleBucketResolver resolver) {
+		this.compatibleBucketResolver = resolver;
+	}
+
 	public Region getRegionForBucket(String bucketName) {
 		if (StringUtils.isNullOrEmpty(bucketName)) throw new IllegalArgumentException("bucketName is required.");
+		// An S3-compatible store has no AWS region; R2 treats us-east-1 as its own "auto" region.
+		if (getCompatibleClient(bucketName) != null) return Region.US_Standard;
 		Region result = bucketLocation.get(bucketName);
 		if (result!=null) return result;
 		String location = null;
@@ -92,6 +104,8 @@ public class SynapseS3ClientImpl implements SynapseS3Client {
 	}
 
 	public AmazonS3 getS3ClientForBucket(String bucket) {
+		AmazonS3 compatibleClient = getCompatibleClient(bucket);
+		if (compatibleClient != null) return compatibleClient;
 		Region region = getRegionForBucket(bucket);
 		return regionSpecificClients.get(region);
 	}
@@ -99,6 +113,10 @@ public class SynapseS3ClientImpl implements SynapseS3Client {
 	@Override
 	public AmazonS3 getUSStandardAmazonClient() {
 		return regionSpecificClients.get(Region.US_Standard);
+	}
+
+	private AmazonS3 getCompatibleClient(String bucketName) {
+		return StringUtils.isNullOrEmpty(bucketName) ? null : compatibleBucketResolver.getClientForBucket(bucketName);
 	}
 
 	@Override
@@ -133,6 +151,11 @@ public class SynapseS3ClientImpl implements SynapseS3Client {
 	@Override
 	public PutObjectResult putObject(PutObjectRequest putObjectRequest)
 			throws SdkClientException, AmazonServiceException {
+		AmazonS3 compatibleClient = getCompatibleClient(putObjectRequest.getBucketName());
+		if (compatibleClient != null) {
+			// R2 rejects ACL headers: the bucket's owner owns every object in it anyway.
+			return compatibleClient.putObject(putObjectRequest.withCannedAcl(null));
+		}
 		return getS3ClientForBucket(putObjectRequest.getBucketName()).putObject( putObjectRequest);
 	}
 
@@ -215,12 +238,38 @@ public class SynapseS3ClientImpl implements SynapseS3Client {
 	@Override
 	public InitiateMultipartUploadResult initiateMultipartUpload(InitiateMultipartUploadRequest request)
 			throws SdkClientException, AmazonServiceException {
+		AmazonS3 compatibleClient = getCompatibleClient(request.getBucketName());
+		if (compatibleClient != null) {
+			// R2 rejects ACL headers: the bucket's owner owns every object in it anyway.
+			request.setCannedACL(null);
+			return compatibleClient.initiateMultipartUpload(request);
+		}
 		return getS3ClientForBucket(request.getBucketName()).initiateMultipartUpload(request);
 	}
 
 	@Override
 	public CopyPartResult copyPart(CopyPartRequest copyPartRequest) throws SdkClientException, AmazonServiceException {
+		AmazonS3 compatibleClient = getCompatibleClient(copyPartRequest.getDestinationBucketName());
+		if (compatibleClient != null) {
+			return copyPartWithoutCopySourceConditions(compatibleClient, copyPartRequest);
+		}
 		return getS3ClientForBucket(copyPartRequest.getDestinationBucketName()).copyPart(copyPartRequest);
+	}
+
+	/**
+	 * R2 does not support the x-amz-copy-source-if-match condition of UploadPartCopy, so the source's ETag is
+	 * checked first instead. As for AWS, a source that does not match gives a null result.
+	 */
+	CopyPartResult copyPartWithoutCopySourceConditions(AmazonS3 client, CopyPartRequest copyPartRequest) {
+		List<String> matchingETags = copyPartRequest.getMatchingETagConstraints();
+		if (!matchingETags.isEmpty()) {
+			String sourceETag = client.getObjectMetadata(copyPartRequest.getSourceBucketName(), copyPartRequest.getSourceKey()).getETag();
+			if (!matchingETags.contains(sourceETag)) {
+				return null;
+			}
+			copyPartRequest.setMatchingETagConstraints(new ArrayList<>());
+		}
+		return client.copyPart(copyPartRequest);
 	}
 
 	@Override

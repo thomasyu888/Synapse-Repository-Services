@@ -112,6 +112,12 @@ public interface SynapseS3Client {
 	
 	String getAccountOwnerId(String bucketName);
 
+	/**
+	 * Every call for a bucket the resolver knows goes to the client it gives, instead of the AWS client for the
+	 * bucket's region.
+	 */
+	void setS3CompatibleBucketResolver(S3CompatibleBucketResolver resolver);
+
 	/*
 	 * Return the Amazon S3 client for the US Standard Region
 	 */

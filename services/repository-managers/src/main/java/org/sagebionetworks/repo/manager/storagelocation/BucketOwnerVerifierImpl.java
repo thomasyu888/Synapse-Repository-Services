@@ -22,6 +22,7 @@ import org.sagebionetworks.repo.model.principal.PrincipalAlias;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
 import org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.util.ValidateArgument;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -69,7 +70,8 @@ public class BucketOwnerVerifierImpl implements BucketOwnerVerifier {
 	BucketObjectReader getObjectReader(BucketOwnerStorageLocationSetting storageLocation) {
 		if (storageLocation instanceof ExternalGoogleCloudStorageLocationSetting) {
 			return cloudFileReaderProvider.getBucketObjectReader(GoogleCloudFileHandle.class);
-		} else if (storageLocation instanceof ExternalS3StorageLocationSetting) {
+		} else if (storageLocation instanceof ExternalS3StorageLocationSetting || storageLocation instanceof ExternalR2StorageLocationSetting) {
+			// R2 buckets are read through the Synapse S3 client, which routes them to R2.
 			return cloudFileReaderProvider.getBucketObjectReader(S3FileHandle.class);
 		} else {
 			throw new IllegalArgumentException("Unsupported storage location type: " + storageLocation.getClass().getSimpleName());

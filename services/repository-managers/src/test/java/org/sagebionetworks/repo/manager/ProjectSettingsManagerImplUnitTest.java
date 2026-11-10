@@ -46,6 +46,7 @@ import org.sagebionetworks.repo.model.file.UploadDestinationLocation;
 import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
 import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ProjectSetting;
 import org.sagebionetworks.repo.model.project.ProjectSettingsType;
@@ -855,6 +856,25 @@ public class ProjectSettingsManagerImplUnitTest {
 		when(mockPrincipalAliasDao.getUserName(12L)).thenReturn("some-other-user");
 
 		assertThrows(UnauthorizedException.class, () -> projectSettingsManagerImpl.validateProjectSetting(setting, currentUser));
+	}
+
+	@Test
+	public void testValidateProjectSettingWithExternalR2OfOtherOwner() {
+		UploadDestinationListSetting setting = new UploadDestinationListSetting();
+		setting.setProjectId("projectId");
+		setting.setSettingsType(ProjectSettingsType.upload);
+		setting.setLocations(Lists.newArrayList(1L));
+
+		UserInfo currentUser = new UserInfo(false, 11L, AuthorizationConstants.DEFAULT_REALM_ID);
+		ExternalR2StorageLocationSetting r2StorageLocationSetting = new ExternalR2StorageLocationSetting();
+		r2StorageLocationSetting.setCreatedBy(12L);
+		when(mockStorageLocationDAO.get(1L)).thenReturn(r2StorageLocationSetting);
+		when(mockPrincipalAliasDao.getUserName(12L)).thenReturn("some-other-user");
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test
+			projectSettingsManagerImpl.validateProjectSetting(setting, currentUser);
+		});
 	}
 
 	@Test

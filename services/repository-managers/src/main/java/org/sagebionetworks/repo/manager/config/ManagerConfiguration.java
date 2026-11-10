@@ -58,6 +58,7 @@ import org.sagebionetworks.repo.manager.oauth.OrcidOAuth2Provider;
 import org.sagebionetworks.repo.manager.oauth.claimprovider.OIDCClaimProvider;
 import org.sagebionetworks.repo.manager.search.SemanticEmbeddingBootstrapper;
 import org.sagebionetworks.repo.manager.search.SemanticEmbeddingBootstrapperImpl;
+import org.sagebionetworks.repo.manager.storagelocation.r2.CloudflareTokenClient;
 import org.sagebionetworks.repo.manager.table.TableEntityManager;
 import org.sagebionetworks.repo.manager.webhook.WebhookMessageDispatcher;
 import org.sagebionetworks.repo.model.agent.AgentType;
@@ -287,6 +288,11 @@ public class ManagerConfiguration {
 
 		return new BasicFileHandleAssociationScanner(jdbcTemplate, new DBOSubmission().getTableMapping(),
 				DEFAULT_BATCH_SIZE, rowMapperSupplier);
+	}
+
+	@Bean
+	public CloudflareTokenClient cloudflareTokenClient(StackConfiguration config) {
+		return new CloudflareTokenClient(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(), config);
 	}
 
 	@Bean

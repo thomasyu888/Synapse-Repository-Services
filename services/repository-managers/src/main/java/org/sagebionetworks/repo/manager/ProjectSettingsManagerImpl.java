@@ -25,6 +25,7 @@ import org.sagebionetworks.repo.model.file.UploadDestinationLocation;
 import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ProjectSetting;
 import org.sagebionetworks.repo.model.project.ProjectSettingsType;
@@ -316,7 +317,7 @@ public class ProjectSettingsManagerImpl implements ProjectSettingsManager {
 			ValidateArgument.required(uploadId, "uploadId");
 			try {
 				StorageLocationSetting storageLocationSetting = storageLocationDAO.get(uploadId);
-				if (storageLocationSetting instanceof ExternalS3StorageLocationSetting) {
+				if (storageLocationSetting instanceof ExternalS3StorageLocationSetting || storageLocationSetting instanceof ExternalR2StorageLocationSetting) {
 					// only the owner or an admin can add this setting to a project
 					if (!currentUser.isAdmin() && !currentUser.getId().equals(storageLocationSetting.getCreatedBy())) {
 						String ownerUsername = principalAliasDAO.getUserName(storageLocationSetting.getCreatedBy());

@@ -895,6 +895,33 @@ public interface StackConfiguration {
 	 * @return
 	 */
 	public String getDecodedGoogleCloudServiceAccountCredentials();
+
+	/**
+	 * @return Whether Cloudflare R2 buckets can be linked to Synapse as storage locations
+	 */
+	public boolean getR2Enabled();
+
+	/**
+	 * @return The email of Synapse's Cloudflare user, which owners of R2 buckets invite to their Cloudflare account
+	 */
+	public String getR2ServiceUserEmail();
+
+	/**
+	 * @return The S3 Access Key ID of Synapse's R2 token, a user API token of Synapse's Cloudflare user. It is also
+	 *         the token's ID in Cloudflare's API.
+	 */
+	public String getR2AccessKeyId();
+
+	/**
+	 * @return The S3 Secret Access Key of Synapse's R2 token
+	 */
+	public String getR2SecretAccessKey();
+
+	/**
+	 * @return A Cloudflare API token of Synapse's Cloudflare user that can edit its other tokens, used to add the
+	 *         buckets linked to Synapse to its R2 token
+	 */
+	public String getCloudflareApiToken();
 	
 	/**
 	 * Get the authorization endpoint that Synapse OAuth 2.0 clients will redirect 

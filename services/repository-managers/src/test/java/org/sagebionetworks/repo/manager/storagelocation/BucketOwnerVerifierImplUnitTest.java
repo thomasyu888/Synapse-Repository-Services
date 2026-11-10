@@ -35,7 +35,9 @@ import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.principal.AliasType;
 import org.sagebionetworks.repo.model.principal.PrincipalAlias;
 import org.sagebionetworks.repo.model.principal.PrincipalAliasDAO;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 
 import com.google.common.collect.ImmutableList;
@@ -166,6 +168,23 @@ public class BucketOwnerVerifierImplUnitTest {
 		verify(mockBufferedReader).lines();
 	}
 	
+	@Test
+	public void testVerifyBucketOwnershipWithR2Bucket() throws IOException {
+		storageLocation = new ExternalR2StorageLocationSetting().setBucket(BUCKET_NAME);
+		when(mockUserInfo.getId()).thenReturn(USER_ID);
+		when(mockObjectReaderProvider.getBucketObjectReader(S3FileHandle.class)).thenReturn(mockObjectReader);
+		when(mockPrincipalAliasDao.listPrincipalAliases(USER_ID, AliasType.USER_NAME, AliasType.USER_EMAIL)).thenReturn(principalAliases);
+
+		BucketOwnerVerifierImpl bucketOwnerVerifier = setupMockObjectReader(OWNER_MARKER);
+
+		doNothing().when(bucketOwnerVerifier).validateOwnerContent(any(), any(), any(), any());
+
+		// Call under test
+		bucketOwnerVerifier.verifyBucketOwnership(mockUserInfo, storageLocation);
+
+		verify(mockObjectReader).openStream(BUCKET_NAME, OWNER_MARKER);
+	}
+
 	@Test
 	public void testVerifyBucketOwnershipWithBaseKey() throws IOException {
 		storageLocation.setBaseKey(BASE_KEY);

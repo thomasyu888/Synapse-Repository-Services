@@ -1318,6 +1318,31 @@ public class StackConfigurationImpl implements StackConfiguration {
 	}
 
 	@Override
+	public boolean getR2Enabled() {
+		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.r2.enabled"));
+	}
+
+	@Override
+	public String getR2ServiceUserEmail() {
+		return configuration.getProperty("org.sagebionetworks.r2.service.user.email");
+	}
+
+	@Override
+	public String getR2AccessKeyId() {
+		return configuration.getProperty("org.sagebionetworks.r2.access.key.id");
+	}
+
+	@Override
+	public String getR2SecretAccessKey() {
+		return stackEncrypter.getDecryptedProperty("org.sagebionetworks.r2.secret.access.key");
+	}
+
+	@Override
+	public String getCloudflareApiToken() {
+		return stackEncrypter.getDecryptedProperty("org.sagebionetworks.cloudflare.api.token");
+	}
+
+	@Override
 	public boolean useSSLConnectionForTablesDatabase() {
 		return Boolean.parseBoolean(configuration.getProperty("org.sagebionetworks.table.cluster.use.ssl"));
 	}

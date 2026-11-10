@@ -99,8 +99,10 @@ import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.limits.ProjectStorageLocationUsage;
 import org.sagebionetworks.repo.model.message.TransactionalMessenger;
 import org.sagebionetworks.repo.model.project.BaseKeyStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalObjectStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.ExternalR2StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalS3StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ExternalStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.ProjectSettingsType;
@@ -852,6 +854,13 @@ public class FileHandleManagerImpl implements FileHandleManager {
 				ExternalS3UploadDestination externalS3UploadDestination = new ExternalS3UploadDestination();
 				externalS3UploadDestination.setBucket(externalS3StorageLocationSetting.getBucket());
 				uploadDestination = externalS3UploadDestination;
+			} else if (storageLocationSetting instanceof ExternalR2StorageLocationSetting) {
+				// To clients an R2 bucket is an external S3 bucket: they upload and download through Synapse's presigned URLs.
+				// The endpoint tells them where the bucket is.
+				ExternalR2StorageLocationSetting r2StorageLocationSetting = (ExternalR2StorageLocationSetting) storageLocationSetting;
+				uploadDestination = new ExternalS3UploadDestination()
+						.setBucket(r2StorageLocationSetting.getBucket())
+						.setEndpointUrl(r2StorageLocationSetting.getEndpointUrl());
 			} else if (storageLocationSetting instanceof ExternalGoogleCloudStorageLocationSetting) {
 				ExternalGoogleCloudStorageLocationSetting externalGoogleCloudStorageLocationSetting = (ExternalGoogleCloudStorageLocationSetting) storageLocationSetting;
 				ExternalGoogleCloudUploadDestination externalGoogleCloudUploadDestination = new ExternalGoogleCloudUploadDestination();
@@ -1102,17 +1111,18 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 		// Lookup the storage location
 		StorageLocationSetting sls = storageLocationDAO.get(fileHandle.getStorageLocationId());
-		ExternalS3StorageLocationSetting esls = null;
-		if(!(sls instanceof ExternalS3StorageLocationSetting)){
+		// Files in a Cloudflare R2 bucket linked to Synapse are S3 file handles too.
+		if(!(sls instanceof ExternalS3StorageLocationSetting || sls instanceof ExternalR2StorageLocationSetting)){
 			throw new IllegalArgumentException("StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" was not of the expected type: "+ExternalS3StorageLocationSetting.class.getName());
 		}
-		esls = (ExternalS3StorageLocationSetting) sls;
+		BucketOwnerStorageLocationSetting esls = (BucketOwnerStorageLocationSetting) sls;
+		String locationType = sls.getClass().getSimpleName();
 		if(!fileHandle.getBucketName().equals(esls.getBucket())){
-			throw new IllegalArgumentException("The bucket for ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" does not match the provided bucket: "+fileHandle.getBucketName());
+			throw new IllegalArgumentException("The bucket for "+locationType+".id="+fileHandle.getStorageLocationId()+" does not match the provided bucket: "+fileHandle.getBucketName());
 		}
 
 		// For backwards compatibility, only check base key if stsEnabled is true.
-		if (Boolean.TRUE.equals(esls.getStsEnabled())) {
+		if (esls instanceof ExternalS3StorageLocationSetting && Boolean.TRUE.equals(((ExternalS3StorageLocationSetting) esls).getStsEnabled())) {
 			String baseKey = esls.getBaseKey();
 			if (baseKey != null && !fileHandle.getKey().startsWith(baseKey)) {
 				throw new IllegalArgumentException("The baseKey for ExternalS3StorageLocationSetting.id=" +
@@ -1122,12 +1132,12 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		}
 
 		/*
-		 *  The creation of the ExternalS3StorageLocationSetting already validates that the user has
+		 *  The creation of the storage location already validates that the user has
 		 *  permission to update the bucket. So the creator of the storage location is
 		 *  the only one that can create an S3FileHandle using that storage location Id. 
 		 */
 		if(!esls.getCreatedBy().equals(userInfo.getId())){
-			throw new UnauthorizedException("Only the creator of ExternalS3StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" can create an external S3FileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
+			throw new UnauthorizedException("Only the creator of "+locationType+".id="+fileHandle.getStorageLocationId()+" can create an external S3FileHandle with storageLocationId = "+fileHandle.getStorageLocationId());
 		}
 		ObjectMetadata summary;
 		try {

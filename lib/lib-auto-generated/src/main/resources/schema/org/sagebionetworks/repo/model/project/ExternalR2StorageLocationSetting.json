@@ -1,0 +1,15 @@
+{
+	"description": "A Cloudflare R2 bucket connected with Synapse. Files in it are S3 file handles, uploaded and downloaded through Synapse with presigned URLs like the files of an external S3 bucket, and the location is offered to clients as an <a href=\"${org.sagebionetworks.repo.model.file.ExternalS3UploadDestination}\">ExternalS3UploadDestination</a>. Before creating it, the bucket's owner invites Synapse's Cloudflare user to the Cloudflare account that holds the bucket (with the role Cloudflare R2 Admin, or Cloudflare R2 Read to only download), and puts an owner.txt file in the bucket, as for other external buckets.",
+	"implements": [
+		{
+			"$ref": "org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting"
+		}
+	],
+	"properties": {
+		"endpointUrl": {
+			"type": "string",
+			"description": "The S3 API endpoint of the Cloudflare account that holds the bucket: https://{accountId}.r2.cloudflarestorage.com, or https://{accountId}.{jurisdiction}.r2.cloudflarestorage.com for a bucket in a jurisdiction. The bucket's settings page in Cloudflare shows it.",
+			"required": true
+		}
+	}
+}
