@@ -1,0 +1,20 @@
+{
+	"description": "The Asset Guardian's decision on a compute activity.",
+	"properties": {
+		"permitted": {
+			"type": "boolean",
+			"description": "True if the activity may run."
+		},
+		"reasons": {
+			"type": "array",
+			"description": "Why the activity was refused, one reason per problem.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"auditEventId": {
+			"type": "string",
+			"description": "The audit event that records the check."
+		}
+	}
+}

@@ -1,0 +1,121 @@
+{
+	"description": "A Unified Data Access Request (UDAR): one application covering one research project, for data governed by several access requirements and DACs.",
+	"properties": {
+		"id": {
+			"type": "string",
+			"description": "The ID of the request."
+		},
+		"etag": {
+			"type": "string",
+			"description": "Changes on every update."
+		},
+		"createdBy": {
+			"type": "string",
+			"description": "The requester."
+		},
+		"createdOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the request was submitted."
+		},
+		"modifiedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the request last changed."
+		},
+		"state": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.GaasRequestState"
+		},
+		"stateReason": {
+			"type": "string",
+			"description": "Why the request is in its state, e.g. which DAC deferred."
+		},
+		"entityIds": {
+			"type": "array",
+			"description": "The entities (datasets) the requester selected.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"projectTitle": {
+			"type": "string",
+			"description": "The research project's title."
+		},
+		"projectLead": {
+			"type": "string",
+			"description": "The person leading the project."
+		},
+		"institution": {
+			"type": "string",
+			"description": "The institution of the project."
+		},
+		"intendedDataUseStatement": {
+			"type": "string",
+			"description": "How the data will be used. Published in the Data Use Register."
+		},
+		"declaredPurpose": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.DeclaredPurpose"
+		},
+		"accessorIds": {
+			"type": "array",
+			"description": "The users who will access the data. Must include the requester.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"ducFileHandleId": {
+			"type": "string",
+			"description": "The signed Data Use Certificate / DUA, as a file handle."
+		},
+		"irbFileHandleId": {
+			"type": "string",
+			"description": "The IRB approval, as a file handle."
+		},
+		"signingOfficialName": {
+			"type": "string",
+			"description": "The institution's signing official."
+		},
+		"signingOfficialEmail": {
+			"type": "string",
+			"description": "The signing official's email."
+		},
+		"policyEvaluation": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.PolicyEvaluation"
+		},
+		"parts": {
+			"type": "array",
+			"description": "One part per access requirement.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.UdarPart"
+			}
+		},
+		"votes": {
+			"type": "array",
+			"description": "Every vote cast, in order.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.DacVote"
+			}
+		},
+		"expiresOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the granted access expires, if it does."
+		},
+		"decidedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the request reached a final state."
+		},
+		"derivativesFolderId": {
+			"type": "string",
+			"description": "The folder where derived outputs are returned. It carries every approved access requirement."
+		},
+		"derivativeEntityIds": {
+			"type": "array",
+			"description": "The derived files returned under this request.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

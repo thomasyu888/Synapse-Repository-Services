@@ -575,6 +575,18 @@
 			"description": "An immutable version of a form template"
 		},
 		{
+			"name": "GAAS_REQUEST",
+			"description": "A Governance-as-a-Service unified data access request"
+		},
+		{
+			"name": "GAAS_REQUEST_ACCESS_REQUIREMENT",
+			"description": "The access requirements, DACs and submissions of a unified data access request"
+		},
+		{
+			"name": "GAAS_AUDIT_EVENT",
+			"description": "An audit record of a Governance-as-a-Service action"
+		},
+		{
 			"name": "CHANGE",
 			"description": "A record of a change event in the system, used for migration tracking."
 		}

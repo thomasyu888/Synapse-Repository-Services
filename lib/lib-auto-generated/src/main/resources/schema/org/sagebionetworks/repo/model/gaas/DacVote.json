@@ -1,0 +1,36 @@
+{
+	"description": "A DAC member's vote on one part of a unified request.",
+	"properties": {
+		"voterId": {
+			"type": "string",
+			"description": "The ID of the voter."
+		},
+		"accessRequirementId": {
+			"type": "string",
+			"description": "The access requirement of the part."
+		},
+		"dacTeamId": {
+			"type": "string",
+			"description": "The DAC (team) the voter voted for."
+		},
+		"vote": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.DacVoteType"
+		},
+		"publicRationale": {
+			"type": "string",
+			"description": "The rationale published in the Data Use Register."
+		},
+		"privateNotes": {
+			"type": "string",
+			"description": "Notes visible only to DAC members and the coordinator."
+		},
+		"fiveSafes": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.FiveSafesAssessment"
+		},
+		"votedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the vote was cast."
+		}
+	}
+}

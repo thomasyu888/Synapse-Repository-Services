@@ -1194,6 +1194,19 @@ public class UrlHelpers {
 	public static final String DATA_ACCESS_REQUEST_ID_SIGNATURE_PRECHECK = DATA_ACCESS_REQUEST_ID_SIGNATURE + "/precheck";
 	public static final String DATA_ACCESS_REQUEST_ID_SIGNATURE_FILE_HANDLE = DATA_ACCESS_REQUEST_ID_SIGNATURE + "/filehandleId";
 	public static final String DATA_ACCESS_REQUEST_ID_SIGNATURE_QUOTA = DATA_ACCESS_REQUEST_ID_SIGNATURE + "/quota";
+	public static final String GAAS = "/gaas";
+	public static final String GAAS_REQUEST = GAAS + "/request";
+	public static final String GAAS_REQUEST_EVALUATION = GAAS_REQUEST + "/evaluation";
+	public static final String GAAS_REQUEST_LIST = GAAS_REQUEST + "/list";
+	public static final String GAAS_REQUEST_ID = GAAS_REQUEST + "/{requestId}";
+	public static final String GAAS_REQUEST_ID_CANCELLATION = GAAS_REQUEST_ID + "/cancellation";
+	public static final String GAAS_REQUEST_ID_VOTE = GAAS_REQUEST_ID + "/vote";
+	public static final String GAAS_REQUEST_ID_COORDINATION = GAAS_REQUEST_ID + "/coordination";
+	public static final String GAAS_REQUEST_ID_AUDIT = GAAS_REQUEST_ID + "/audit";
+	public static final String GAAS_REGISTER = GAAS + "/register";
+	public static final String GAAS_ASSET_GUARDIAN_CHECK = GAAS + "/assetGuardian/check";
+	public static final String GAAS_DERIVATIVE = GAAS + "/derivative";
+
 	public static final String DATA_ACCESS_SUBMISSION = "/dataAccessSubmission";
 	public static final String DATA_ACCESS_SUBMISSION_ID = DATA_ACCESS_SUBMISSION + "/{submissionId}";
 	public static final String USER_ACCESS_APPROVAL_FOR_SUBMISSION = DATA_ACCESS_SUBMISSION_ID + "/userAccessApproval";

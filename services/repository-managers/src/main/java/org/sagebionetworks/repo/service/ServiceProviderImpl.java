@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.service;
 
 import org.sagebionetworks.repo.service.auth.OpenIDConnectService;
 import org.sagebionetworks.repo.service.dataaccess.DataAccessService;
+import org.sagebionetworks.repo.service.gaas.GaasService;
 import org.sagebionetworks.repo.service.discussion.DiscussionService;
 import org.sagebionetworks.repo.service.docusign.EDucService;
 import org.sagebionetworks.repo.service.drs.DrsService;
@@ -87,6 +88,8 @@ public class ServiceProviderImpl implements ServiceProvider {
 	private DockerService dockerService;
 	@Autowired
 	private DataAccessService dataAccessService;
+	@Autowired
+	private GaasService gaasService;
 	@Autowired
 	private EDucService eDucService;
 	@Autowired
@@ -231,6 +234,11 @@ public class ServiceProviderImpl implements ServiceProvider {
 	@Override
 	public DataAccessService getDataAccessService() {
 		return dataAccessService;
+	}
+
+	@Override
+	public GaasService getGaasService() {
+		return gaasService;
 	}
 	@Override
 	public EDucService getEDucService() {

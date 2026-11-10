@@ -1,0 +1,58 @@
+{
+	"description": "The kind of audit event.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "REQUEST_SUBMITTED",
+			"description": "A unified request was submitted."
+		},
+		{
+			"name": "POLICY_EVALUATED",
+			"description": "The policy engine evaluated a request."
+		},
+		{
+			"name": "ROUTED_TO_DAC",
+			"description": "A part was routed to its DAC."
+		},
+		{
+			"name": "VOTE_CAST",
+			"description": "A DAC member voted."
+		},
+		{
+			"name": "REQUEST_HELD",
+			"description": "The request was put on hold."
+		},
+		{
+			"name": "REQUEST_ESCALATED",
+			"description": "The request was escalated to the coordinator."
+		},
+		{
+			"name": "REQUEST_RELEASED",
+			"description": "Access was granted for one or more parts."
+		},
+		{
+			"name": "REQUEST_REJECTED",
+			"description": "The request was rejected."
+		},
+		{
+			"name": "REQUEST_CANCELLED",
+			"description": "The requester cancelled the request."
+		},
+		{
+			"name": "RESEARCHER_NOTIFIED",
+			"description": "The requester was sent the decision."
+		},
+		{
+			"name": "PASSPORT_ISSUED",
+			"description": "Visas were issued for the request through the GA4GH passport claim."
+		},
+		{
+			"name": "COMPUTE_CHECKED",
+			"description": "The Asset Guardian checked a compute activity."
+		},
+		{
+			"name": "DERIVATIVE_RETURNED",
+			"description": "A derived file was returned and inherited the request's access requirements."
+		}
+	]
+}

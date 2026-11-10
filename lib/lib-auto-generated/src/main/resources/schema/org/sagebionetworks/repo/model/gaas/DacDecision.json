@@ -1,0 +1,22 @@
+{
+	"description": "A DAC's decision on its part of a unified request.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "PENDING",
+			"description": "The DAC has not decided."
+		},
+		{
+			"name": "APPROVED",
+			"description": "The DAC approved."
+		},
+		{
+			"name": "DEFERRED",
+			"description": "The DAC deferred its decision, for example to ask for more information."
+		},
+		{
+			"name": "REJECTED",
+			"description": "The DAC rejected."
+		}
+	]
+}

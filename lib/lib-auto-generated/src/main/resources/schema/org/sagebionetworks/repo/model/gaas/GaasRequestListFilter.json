@@ -1,0 +1,18 @@
+{
+	"description": "Which unified requests to list.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "MINE",
+			"description": "Requests the caller submitted or is an accessor on."
+		},
+		{
+			"name": "DAC_QUEUE",
+			"description": "Requests with a part that a DAC the caller belongs to must review."
+		},
+		{
+			"name": "COORDINATOR",
+			"description": "Every request (ACT only)."
+		}
+	]
+}

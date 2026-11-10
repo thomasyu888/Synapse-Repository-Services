@@ -61,6 +61,7 @@ public class GA4GHPassportClaimProvider implements OIDCClaimProvider {
 	// from https://github.com/ga4gh-duri/ga4gh-duri.github.io/blob/master/researcher_ids/ga4gh_passport_v1.md
 	private static final String ACCESS_REQUIREMENT_CLAIM = "%s/repo/v1/accessRequirement/%s";
 	private static final Pattern DETAIL_FORMAT = Pattern.compile("/accessRequirement/([0-9]*)$");
+	private static final Pattern UNIFIED_REQUEST_FORMAT = Pattern.compile("/unifiedAccessRequest/([0-9]+)$");
 	private static final long VISA_EXPIRATION_SECONDS = 3600*24L; // a day
 	
 	@Autowired
@@ -74,6 +75,9 @@ public class GA4GHPassportClaimProvider implements OIDCClaimProvider {
 	
 	@Autowired
 	private JwtBuilder jwtBuilder;
+
+	@Autowired(required = false)
+	private UnifiedAccessRequestVisaResolver unifiedAccessRequestVisaResolver;
 	
 	public static final String VISA_CLAIM_NAME = "ga4gh_visa_v1";
 	
@@ -99,6 +103,16 @@ public class GA4GHPassportClaimProvider implements OIDCClaimProvider {
 		return matcher.group(1);
 	}
 	
+	// A unified access request stands for the access requirements granted under it.
+	void addRequestedArIds(String userId, String detail, List<String> requestedArIds) {
+		Matcher unifiedRequest = UNIFIED_REQUEST_FORMAT.matcher(detail);
+		if (unifiedRequest.find() && unifiedAccessRequestVisaResolver != null) {
+			requestedArIds.addAll(unifiedAccessRequestVisaResolver.getAccessRequirementIds(Long.parseLong(userId), unifiedRequest.group(1)));
+		} else {
+			requestedArIds.add(getArIdFromDetail(detail));
+		}
+	}
+
 	GA4GHVisa getVisaForAccessRequirement(String arId, String concreteType, String oauthEndpoint) {
 		GA4GHVisa visa = new GA4GHVisa();
 		visa.setSource(oauthEndpoint);
@@ -137,12 +151,15 @@ public class GA4GHPassportClaimProvider implements OIDCClaimProvider {
 		}
 		List<String> requestedArIds = new ArrayList<String>();
 		if (StringUtils.isNotEmpty(details.getValue())) {
-			requestedArIds.add(getArIdFromDetail(details.getValue()));
+			addRequestedArIds(userId, details.getValue(), requestedArIds);
 		}
 		if (details.getValues()!=null) {
 			for (String detail : details.getValues()) {
-				requestedArIds.add(getArIdFromDetail(detail));
+				addRequestedArIds(userId, detail, requestedArIds);
 			}
+		}
+		if (requestedArIds.isEmpty()) {
+			return Collections.EMPTY_LIST;
 		}
 		Set<String> approvedArIds = accessApprovalDao.getRequirementsUserHasApprovals(userId, requestedArIds);
 		Map<String, String> accessRequirementTypes = accessRequirementDao.getConcreteTypes(approvedArIds);

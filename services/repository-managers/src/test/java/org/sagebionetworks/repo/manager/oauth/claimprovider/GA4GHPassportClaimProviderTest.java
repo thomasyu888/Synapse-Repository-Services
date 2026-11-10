@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.sagebionetworks.repo.manager.oauth.claimprovider.GA4GHPassportClaimProvider.VISA_CLAIM_NAME;
 
@@ -13,6 +15,8 @@ import java.security.KeyPair;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +60,9 @@ public class GA4GHPassportClaimProviderTest {
 	
 	@Mock
 	private JwtBuilder mockJwtBuilder;
+
+	@Mock
+	private UnifiedAccessRequestVisaResolver mockUnifiedAccessRequestVisaResolver;
 	
 	@InjectMocks
 	private JwtBuilder jwtBuilder;
@@ -100,6 +107,24 @@ public class GA4GHPassportClaimProviderTest {
 		});
 	}
 	
+	@Test
+	public void testAddRequestedArIdsWithUnifiedAccessRequest() {
+		when(mockUnifiedAccessRequestVisaResolver.getAccessRequirementIds(101L, "55")).thenReturn(Set.of("111"));
+		List<String> arIds = new ArrayList<>();
+		// call under test
+		claimProvider.addRequestedArIds(USER_ID, "https://" + HOST_NAME + "/repo/v1/unifiedAccessRequest/55", arIds);
+		assertEquals(List.of("111"), arIds);
+	}
+
+	@Test
+	public void testAddRequestedArIdsWithAccessRequirement() {
+		List<String> arIds = new ArrayList<>();
+		// call under test
+		claimProvider.addRequestedArIds(USER_ID, createArUrl("987"), arIds);
+		assertEquals(List.of("987"), arIds);
+		verify(mockUnifiedAccessRequestVisaResolver, never()).getAccessRequirementIds(any(), any());
+	}
+
 	private static GA4GHVisa createGA4GHVisa(long now, GA4GHByType by, GA4GHVisaType type) {
 		GA4GHVisa visa = new GA4GHVisa();
 		visa.setAsserted(now/1000L);

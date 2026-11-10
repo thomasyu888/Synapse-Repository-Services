@@ -1,0 +1,23 @@
+{
+	"description": "The result of registering a derived file.",
+	"properties": {
+		"entityId": {
+			"type": "string",
+			"description": "The derived file."
+		},
+		"usedEntityIds": {
+			"type": "array",
+			"description": "The sources named in the file's provenance.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"inheritedAccessRequirementIds": {
+			"type": "array",
+			"description": "The access requirements the file now carries.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

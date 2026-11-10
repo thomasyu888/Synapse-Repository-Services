@@ -1,0 +1,28 @@
+{
+	"description": "The policy engine's evaluation of a unified request.",
+	"properties": {
+		"outcome": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.PolicyOutcome",
+			"description": "The most severe outcome of the checks."
+		},
+		"route": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.PolicyRoute"
+		},
+		"checks": {
+			"type": "array",
+			"description": "Every check that ran.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.PolicyCheckResult"
+			}
+		},
+		"engine": {
+			"type": "string",
+			"description": "The name and version of the policy engine."
+		},
+		"evaluatedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the evaluation ran."
+		}
+	}
+}

@@ -1,0 +1,16 @@
+{
+	"description": "A page of audit events.",
+	"properties": {
+		"results": {
+			"type": "array",
+			"description": "One page of results.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.GaasAuditEvent"
+			}
+		},
+		"nextPageToken": {
+			"type": "string",
+			"description": "The token to get the next page, if there is one."
+		}
+	}
+}

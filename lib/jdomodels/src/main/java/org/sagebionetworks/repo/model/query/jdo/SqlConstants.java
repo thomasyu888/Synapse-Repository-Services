@@ -1625,6 +1625,36 @@ public class SqlConstants {
 	public static final String COL_EDUC_QUOTA_ENVELOPE_ID				= "ENVELOPE_ID";
 	public static final String DDL_EDUC_QUOTA							= "schema/EDucQuota-ddl.sql";
 
+	// GAAS_REQUEST
+	public static final String TABLE_GAAS_REQUEST                          = "GAAS_REQUEST";
+	public static final String COL_GAAS_REQUEST_ID                         = "ID";
+	public static final String COL_GAAS_REQUEST_ETAG                       = "ETAG";
+	public static final String COL_GAAS_REQUEST_CREATED_BY                 = "CREATED_BY";
+	public static final String COL_GAAS_REQUEST_CREATED_ON                 = "CREATED_ON";
+	public static final String COL_GAAS_REQUEST_MODIFIED_ON                = "MODIFIED_ON";
+	public static final String COL_GAAS_REQUEST_STATE                      = "STATE";
+	public static final String COL_GAAS_REQUEST_REQUEST_JSON               = "REQUEST_JSON";
+	public static final String DDL_GAAS_REQUEST                            = "schema/GaasRequest-ddl.sql";
+
+	// GAAS_REQUEST_ACCESS_REQUIREMENT
+	public static final String TABLE_GAAS_REQUEST_AR                       = "GAAS_REQUEST_ACCESS_REQUIREMENT";
+	public static final String COL_GAAS_REQUEST_AR_REQUEST_ID              = "REQUEST_ID";
+	public static final String COL_GAAS_REQUEST_AR_ACCESS_REQUIREMENT_ID   = "ACCESS_REQUIREMENT_ID";
+	public static final String COL_GAAS_REQUEST_AR_DAC_TEAM_ID             = "DAC_TEAM_ID";
+	public static final String COL_GAAS_REQUEST_AR_SUBMISSION_ID           = "SUBMISSION_ID";
+	public static final String COL_GAAS_REQUEST_AR_RELEASED_STATE          = "RELEASED_STATE";
+	public static final String DDL_GAAS_REQUEST_AR                         = "schema/GaasRequestAccessRequirement-ddl.sql";
+
+	// GAAS_AUDIT_EVENT
+	public static final String TABLE_GAAS_AUDIT_EVENT                      = "GAAS_AUDIT_EVENT";
+	public static final String COL_GAAS_AUDIT_EVENT_ID                     = "ID";
+	public static final String COL_GAAS_AUDIT_EVENT_REQUEST_ID             = "REQUEST_ID";
+	public static final String COL_GAAS_AUDIT_EVENT_EVENT_TYPE             = "EVENT_TYPE";
+	public static final String COL_GAAS_AUDIT_EVENT_ACTOR_ID               = "ACTOR_ID";
+	public static final String COL_GAAS_AUDIT_EVENT_CREATED_ON             = "CREATED_ON";
+	public static final String COL_GAAS_AUDIT_EVENT_DETAILS                = "DETAILS";
+	public static final String DDL_GAAS_AUDIT_EVENT                        = "schema/GaasAuditEvent-ddl.sql";
+
 	// FORM_TEMPLATE
 	public static final String TABLE_FORM_TEMPLATE						= "FORM_TEMPLATE";
 	public static final String COL_FORM_TEMPLATE_ID						= "ID";

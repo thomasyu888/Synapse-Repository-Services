@@ -1,0 +1,29 @@
+{
+	"description": "A record of something GaaS did.",
+	"properties": {
+		"id": {
+			"type": "string",
+			"description": "The ID of the event."
+		},
+		"requestId": {
+			"type": "string",
+			"description": "The unified request, if any."
+		},
+		"eventType": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.GaasAuditEventType"
+		},
+		"actorId": {
+			"type": "string",
+			"description": "Who did it."
+		},
+		"createdOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When."
+		},
+		"details": {
+			"type": "string",
+			"description": "What happened, as text."
+		}
+	}
+}

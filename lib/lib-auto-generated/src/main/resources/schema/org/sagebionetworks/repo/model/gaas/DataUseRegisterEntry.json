@@ -1,0 +1,60 @@
+{
+	"description": "A decided unified request, as published in the public Data Use Register.",
+	"properties": {
+		"requestId": {
+			"type": "string",
+			"description": "The unified request."
+		},
+		"state": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.GaasRequestState"
+		},
+		"projectTitle": {
+			"type": "string",
+			"description": "The research project."
+		},
+		"projectLead": {
+			"type": "string",
+			"description": "The project lead."
+		},
+		"institution": {
+			"type": "string",
+			"description": "The institution."
+		},
+		"intendedDataUseStatement": {
+			"type": "string",
+			"description": "The intended data use."
+		},
+		"declaredPurpose": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.DeclaredPurpose"
+		},
+		"submittedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the request was submitted."
+		},
+		"decidedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the request was decided."
+		},
+		"expiresOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When access expires."
+		},
+		"decisions": {
+			"type": "array",
+			"description": "One per DAC.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.DataUseRegisterDecision"
+			}
+		},
+		"derivativeEntityIds": {
+			"type": "array",
+			"description": "Derived files returned to the portal.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

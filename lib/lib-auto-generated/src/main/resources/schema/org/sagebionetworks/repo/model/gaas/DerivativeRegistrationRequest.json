@@ -1,0 +1,13 @@
+{
+	"description": "Registers a derived file returned from a Workbench under a unified request.",
+	"properties": {
+		"requestId": {
+			"type": "string",
+			"description": "The unified request."
+		},
+		"entityId": {
+			"type": "string",
+			"description": "The derived file. It must be in the request's derivatives folder and name its sources in its provenance."
+		}
+	}
+}

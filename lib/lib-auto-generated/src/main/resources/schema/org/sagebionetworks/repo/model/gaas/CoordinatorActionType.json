@@ -1,0 +1,14 @@
+{
+	"description": "An action the Central Coordinator takes on an escalated or held request.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "RELEASE_PARTIAL",
+			"description": "Grant the parts the DACs approved and reject the others."
+		},
+		{
+			"name": "REJECT_ALL",
+			"description": "Reject every part."
+		}
+	]
+}

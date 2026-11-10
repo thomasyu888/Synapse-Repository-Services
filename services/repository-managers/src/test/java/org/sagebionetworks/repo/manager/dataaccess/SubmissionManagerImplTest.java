@@ -143,6 +143,8 @@ public class SubmissionManagerImplTest {
 	private UploadContentToS3DAO mockUploadDao;
 	@Mock
 	private IdGenerator mockIdGenerator;
+	@Mock
+	private GaasSubmissionGuard mockGaasSubmissionGuard;
 	@InjectMocks
 	private SubmissionManagerImpl manager;
 	@Captor
@@ -789,6 +791,21 @@ public class SubmissionManagerImplTest {
 		assertThrows(IllegalArgumentException.class, ()->{
 			manager.updateStatus(actUser, request);
 		});
+	}
+
+	@Test
+	public void testUpdateStatusWithSubmissionHeldByGaas() {
+		SubmissionStateChangeRequest request = new SubmissionStateChangeRequest();
+		request.setSubmissionId(submissionId);
+		request.setNewState(SubmissionState.APPROVED);
+		when(mockAuthManager.canReviewAccessRequirementSubmissions(any(), any())).thenReturn(AuthorizationStatus.authorized());
+		doThrow(new IllegalArgumentException("held")).when(mockGaasSubmissionGuard).checkStateChange(submissionId, SubmissionState.APPROVED);
+		assertThrows(IllegalArgumentException.class, ()->{
+			// call under test
+			manager.updateStatus(actUser, request);
+		});
+		verify(mockAccessApprovalDao, never()).createOrUpdateBatch(any());
+		verify(mockSubmissionDao, never()).updateSubmissionStatus(any(), any(), any(), any(), anyLong());
 	}
 
 	@Test

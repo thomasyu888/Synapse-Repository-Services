@@ -1,0 +1,31 @@
+{
+	"description": "The research purpose a requester declares, in GA4GH Data Use Ontology terms.",
+	"properties": {
+		"purposeCodes": {
+			"type": "array",
+			"description": "DUO terms describing the purpose, e.g. DUO:0000007 (disease-specific research).",
+			"items": {
+				"type": "string"
+			}
+		},
+		"diseaseCodes": {
+			"type": "array",
+			"description": "MONDO codes of the diseases studied, e.g. MONDO:0004975 (Alzheimer disease).",
+			"items": {
+				"type": "string"
+			}
+		},
+		"isCommercial": {
+			"type": "boolean",
+			"description": "True if the research is for commercial use."
+		},
+		"institutionCountry": {
+			"type": "string",
+			"description": "ISO 3166 alpha-2 country of the requesting institution."
+		},
+		"publicationAcknowledged": {
+			"type": "boolean",
+			"description": "True if the requester agrees to publish results (DUO:0000019)."
+		}
+	}
+}

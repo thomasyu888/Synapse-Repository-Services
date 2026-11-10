@@ -1,0 +1,24 @@
+{
+	"description": "A Workbench's request to the Asset Guardian to run a compute activity.",
+	"properties": {
+		"requestId": {
+			"type": "string",
+			"description": "The unified request the activity runs under."
+		},
+		"usedEntityIds": {
+			"type": "array",
+			"description": "The entities the activity reads.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"purpose": {
+			"type": "string",
+			"description": "What the activity does."
+		},
+		"outputParentId": {
+			"type": "string",
+			"description": "Where the activity will write its outputs."
+		}
+	}
+}

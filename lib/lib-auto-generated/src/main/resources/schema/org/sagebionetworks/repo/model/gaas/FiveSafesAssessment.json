@@ -1,0 +1,25 @@
+{
+	"description": "A reviewer's Five Safes notes, kept separate from scientific merit.",
+	"properties": {
+		"safePeople": {
+			"type": "string",
+			"description": "Notes on whether the researchers can be trusted to use the data appropriately."
+		},
+		"safeProjects": {
+			"type": "string",
+			"description": "Notes on whether the use is appropriate."
+		},
+		"safeSettings": {
+			"type": "string",
+			"description": "Notes on whether the environment limits unauthorized use."
+		},
+		"safeData": {
+			"type": "string",
+			"description": "Notes on whether the data disclosure risk is acceptable."
+		},
+		"safeOutputs": {
+			"type": "string",
+			"description": "Notes on whether the outputs are non-disclosive."
+		}
+	}
+}

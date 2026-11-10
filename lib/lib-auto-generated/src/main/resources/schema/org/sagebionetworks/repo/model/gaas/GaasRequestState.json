@@ -1,0 +1,38 @@
+{
+	"description": "The state of a unified data access request.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "SUBMITTED",
+			"description": "Received; the policy engine has run and the request is routed to the DACs."
+		},
+		{
+			"name": "IN_REVIEW",
+			"description": "At least one DAC has voted and others are still reviewing."
+		},
+		{
+			"name": "ON_HOLD",
+			"description": "A DAC deferred its decision. The linked parts are held until it decides."
+		},
+		{
+			"name": "ESCALATED",
+			"description": "A DAC rejected its part. The linked parts are held until the Central Coordinator releases or rejects them."
+		},
+		{
+			"name": "APPROVED",
+			"description": "Every DAC approved. Access was granted for every part."
+		},
+		{
+			"name": "PARTIALLY_APPROVED",
+			"description": "The coordinator released the approved parts and rejected the others."
+		},
+		{
+			"name": "REJECTED",
+			"description": "The request was rejected, by the policy engine or by the DACs and coordinator."
+		},
+		{
+			"name": "CANCELLED",
+			"description": "The requester cancelled the request."
+		}
+	]
+}

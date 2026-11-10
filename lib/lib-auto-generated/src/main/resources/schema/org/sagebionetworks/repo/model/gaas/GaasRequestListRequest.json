@@ -1,0 +1,12 @@
+{
+	"description": "A request to list unified requests.",
+	"properties": {
+		"filter": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.GaasRequestListFilter"
+		},
+		"nextPageToken": {
+			"type": "string",
+			"description": "The token of the page to get."
+		}
+	}
+}

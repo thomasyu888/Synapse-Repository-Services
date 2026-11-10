@@ -1,0 +1,51 @@
+{
+	"description": "The part of a unified request governed by one access requirement and reviewed by one DAC.",
+	"properties": {
+		"accessRequirementId": {
+			"type": "string",
+			"description": "The access requirement."
+		},
+		"accessRequirementName": {
+			"type": "string",
+			"description": "The access requirement's name."
+		},
+		"dacTeamId": {
+			"type": "string",
+			"description": "The team that reviews this access requirement (holds REVIEW_SUBMISSIONS on it)."
+		},
+		"dacName": {
+			"type": "string",
+			"description": "The DAC's name."
+		},
+		"submissionId": {
+			"type": "string",
+			"description": "The data access submission created for this part."
+		},
+		"subjectIds": {
+			"type": "array",
+			"description": "The requested entities governed by this access requirement.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"dataUseCodes": {
+			"type": "array",
+			"description": "The DUO terms of the data in this part.",
+			"items": {
+				"type": "string"
+			}
+		},
+		"decision": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.DacDecision"
+		},
+		"decidedOn": {
+			"type": "string",
+			"format": "date-time",
+			"description": "When the DAC decided."
+		},
+		"releasedState": {
+			"$ref": "org.sagebionetworks.repo.model.dataaccess.SubmissionState",
+			"description": "The state GaaS released the submission to: APPROVED or REJECTED. Unset while held."
+		}
+	}
+}

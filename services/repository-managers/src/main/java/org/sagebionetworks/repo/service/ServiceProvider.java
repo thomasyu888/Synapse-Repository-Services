@@ -2,6 +2,7 @@ package org.sagebionetworks.repo.service;
 
 import org.sagebionetworks.repo.service.auth.OpenIDConnectService;
 import org.sagebionetworks.repo.service.dataaccess.DataAccessService;
+import org.sagebionetworks.repo.service.gaas.GaasService;
 import org.sagebionetworks.repo.service.discussion.DiscussionService;
 import org.sagebionetworks.repo.service.docusign.EDucService;
 import org.sagebionetworks.repo.service.drs.DrsService;
@@ -95,4 +96,6 @@ public interface ServiceProvider {
 	public DownloadListService getDownloadListService();
 
 	DrsService getDrsService();
+
+	GaasService getGaasService();
 }

@@ -1,0 +1,16 @@
+{
+	"description": "A page of the Data Use Register.",
+	"properties": {
+		"results": {
+			"type": "array",
+			"description": "One page of results.",
+			"items": {
+				"$ref": "org.sagebionetworks.repo.model.gaas.DataUseRegisterEntry"
+			}
+		},
+		"nextPageToken": {
+			"type": "string",
+			"description": "The token to get the next page, if there is one."
+		}
+	}
+}

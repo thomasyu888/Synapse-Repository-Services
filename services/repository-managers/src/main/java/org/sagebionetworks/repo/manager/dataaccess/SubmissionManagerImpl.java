@@ -95,13 +95,14 @@ public class SubmissionManagerImpl implements SubmissionManager{
 	private DiscussionThreadDAO threadDao;
 	private UploadContentToS3DAO uploadDao;
 	private IdGenerator idGenerator;
+	private GaasSubmissionGuard gaasSubmissionGuard;
 
 	@Autowired
 	public SubmissionManagerImpl(AccessRequirementDAO accessRequirementDao, RequestManager requestManager,
 			ResearchProjectDAO researchProjectDao, SubmissionDAO submissionDao, AccessApprovalDAO accessApprovalDao,
 			SubscriptionDAO subscriptionDao, TransactionalMessenger transactionalMessenger, AccessApprovalManager accessAprovalManager,
 			DataAccessAuthorizationManager authorizationManager, ForumDAO forumDao, DiscussionThreadDAO threadDao,
-			UploadContentToS3DAO uploadDao, IdGenerator idGenerator) {
+			UploadContentToS3DAO uploadDao, IdGenerator idGenerator, GaasSubmissionGuard gaasSubmissionGuard) {
 		this.accessRequirementDao = accessRequirementDao;
 		this.requestManager = requestManager;
 		this.researchProjectDao = researchProjectDao;
@@ -115,6 +116,7 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		this.threadDao = threadDao;
 		this.uploadDao = uploadDao;
 		this.idGenerator = idGenerator;
+		this.gaasSubmissionGuard = gaasSubmissionGuard;
 	}
 
 	@WriteTransaction
@@ -311,6 +313,10 @@ public class SubmissionManagerImpl implements SubmissionManager{
 		Submission submission = submissionDao.getForUpdate(request.getSubmissionId());
 		
 		authorizationManager.canReviewAccessRequirementSubmissions(userInfo, submission.getAccessRequirementId()).checkAuthorizationOrElseThrow();
+
+		if (gaasSubmissionGuard != null) {
+			gaasSubmissionGuard.checkStateChange(request.getSubmissionId(), request.getNewState());
+		}
 		
 		ValidateArgument.requirement(submission.getState().equals(SubmissionState.SUBMITTED),
 						"Cannot change state of a submission with "+submission.getState()+" state.");

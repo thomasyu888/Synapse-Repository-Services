@@ -1,0 +1,12 @@
+{
+	"description": "The Central Coordinator's action on a held or escalated request.",
+	"properties": {
+		"action": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.CoordinatorActionType"
+		},
+		"reason": {
+			"type": "string",
+			"description": "Why the coordinator took the action."
+		}
+	}
+}

@@ -1,0 +1,18 @@
+{
+	"description": "A DAC member's vote.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "APPROVE",
+			"description": "Approve the part."
+		},
+		{
+			"name": "DEFER",
+			"description": "Defer the decision."
+		},
+		{
+			"name": "REJECT",
+			"description": "Reject the part."
+		}
+	]
+}

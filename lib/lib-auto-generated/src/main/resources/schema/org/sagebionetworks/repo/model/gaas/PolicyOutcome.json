@@ -1,0 +1,22 @@
+{
+	"description": "The outcome of a policy check.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "PASS",
+			"description": "The check passed."
+		},
+		{
+			"name": "WARN",
+			"description": "The check raised a concern for the reviewers but does not block the request."
+		},
+		{
+			"name": "REVIEW",
+			"description": "The check needs a human decision."
+		},
+		{
+			"name": "FAIL",
+			"description": "The check failed; the request is rejected automatically."
+		}
+	]
+}

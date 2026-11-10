@@ -97,7 +97,9 @@ public enum IdType {
 	SYNONYM_SET_ID(null),
 	SEARCH_PIPELINE_ID(null),
 	EDUC_QUOTA_ID(null),
-	FORM_TEMPLATE_ID(null)
+	FORM_TEMPLATE_ID(null),
+	GAAS_REQUEST_ID(null),
+	GAAS_AUDIT_EVENT_ID(null)
 	;
 
 	Long startingId;

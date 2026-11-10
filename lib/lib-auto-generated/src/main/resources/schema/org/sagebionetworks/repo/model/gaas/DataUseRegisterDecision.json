@@ -1,0 +1,39 @@
+{
+	"description": "One DAC's decision, as published in the Data Use Register.",
+	"properties": {
+		"accessRequirementId": {
+			"type": "string",
+			"description": "The access requirement."
+		},
+		"accessRequirementName": {
+			"type": "string",
+			"description": "The access requirement's name."
+		},
+		"dacName": {
+			"type": "string",
+			"description": "The DAC."
+		},
+		"decision": {
+			"$ref": "org.sagebionetworks.repo.model.gaas.DacDecision"
+		},
+		"approveVotes": {
+			"type": "integer",
+			"description": "Number of approve votes."
+		},
+		"deferVotes": {
+			"type": "integer",
+			"description": "Number of defer votes."
+		},
+		"rejectVotes": {
+			"type": "integer",
+			"description": "Number of reject votes."
+		},
+		"publicRationale": {
+			"type": "array",
+			"description": "The voters' public rationale.",
+			"items": {
+				"type": "string"
+			}
+		}
+	}
+}

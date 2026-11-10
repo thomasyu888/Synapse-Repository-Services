@@ -1,0 +1,14 @@
+{
+	"description": "Where the policy engine sends a request.",
+	"type": "string",
+	"enum": [
+		{
+			"name": "HUMAN_REVIEW",
+			"description": "Route each part to its DAC."
+		},
+		{
+			"name": "AUTO_REJECT",
+			"description": "Reject without human review."
+		}
+	]
+}
