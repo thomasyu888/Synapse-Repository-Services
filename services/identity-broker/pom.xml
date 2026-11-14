@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+	<parent>
+		<artifactId>services</artifactId>
+		<groupId>org.sagebionetworks</groupId>
+		<version>develop-SNAPSHOT</version>
+		<relativePath>..</relativePath>
+	</parent>
+
+	<!--
+		The identity broker: the only service that can create a user's AWS session.
+		It has its own credentials, database and login-service client, and the
+		Synapse backend has no path to any of them. See identity/CONTRACT.md in
+		synapse-in-a-box.
+	-->
+	<artifactId>identity-broker-parent</artifactId>
+	<packaging>pom</packaging>
+	<name>identity-broker-parent</name>
+
+	<properties>
+		<keycloak.version>26.8.2</keycloak.version>
+		<maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
+	</properties>
+
+	<modules>
+		<module>broker-core</module>
+		<module>broker-web</module>
+		<module>broker-cli</module>
+	</modules>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.sagebionetworks</groupId>
+				<artifactId>identity-broker-core</artifactId>
+				<version>${project.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<profiles>
+		<!-- The Keycloak user-storage SPI (sandbox only). Kept out of the normal
+			Synapse build so it never pulls Keycloak artifacts. -->
+		<profile>
+			<id>identity-broker-keycloak</id>
+			<modules>
+				<module>keycloak-spi</module>
+			</modules>
+		</profile>
+	</profiles>
+</project>

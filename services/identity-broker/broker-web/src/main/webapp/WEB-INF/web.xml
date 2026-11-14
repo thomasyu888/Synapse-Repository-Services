@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<web-app xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		 xmlns="https://jakarta.ee/xml/ns/jakartaee"
+		 xsi:schemaLocation="https://jakarta.ee/xml/ns/jakartaee https://jakarta.ee/xml/ns/jakartaee/web-app_6_0.xsd"
+		 version="6.0">
+
+	<display-name>Synapse identity broker</display-name>
+
+	<!-- One DispatcherServlet with Java configuration. Deployed as identity-broker.war,
+		so the API is at /identity-broker/v1/... -->
+	<servlet>
+		<servlet-name>broker</servlet-name>
+		<servlet-class>org.springframework.web.servlet.DispatcherServlet</servlet-class>
+		<init-param>
+			<param-name>contextClass</param-name>
+			<param-value>org.springframework.web.context.support.AnnotationConfigWebApplicationContext</param-value>
+		</init-param>
+		<init-param>
+			<param-name>contextConfigLocation</param-name>
+			<param-value>
+				org.sagebionetworks.identity.broker.config.BrokerAppConfig
+				org.sagebionetworks.identity.broker.config.BrokerWebConfig
+			</param-value>
+		</init-param>
+		<load-on-startup>1</load-on-startup>
+	</servlet>
+	<servlet-mapping>
+		<servlet-name>broker</servlet-name>
+		<url-pattern>/v1/*</url-pattern>
+	</servlet-mapping>
+</web-app>
