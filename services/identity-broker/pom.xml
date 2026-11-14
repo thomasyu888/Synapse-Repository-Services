@@ -21,6 +21,8 @@
 	<properties>
 		<keycloak.version>26.8.2</keycloak.version>
 		<maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
+		<!-- slf4j-jdk14 for the broker's WAR: the same version as the slf4j-api the AWS SDK brings -->
+		<slf4j.version>2.0.17</slf4j.version>
 	</properties>
 
 	<modules>

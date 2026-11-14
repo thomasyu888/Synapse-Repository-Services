@@ -3,6 +3,7 @@ package org.sagebionetworks.identity.synapse;
 import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -13,7 +14,8 @@ import org.sagebionetworks.identity.http.JsonHttp;
 import com.fasterxml.jackson.databind.JsonNode;
 
 /**
- * {@link SynapseClient} over plain HTTP.
+ * {@link SynapseClient} over plain HTTP. A failed call throws a {@link SynapseClientException} that names the call as
+ * a template (e.g. {@code GET /entity/{id}/path}) and how long it took, for the caller's logs and error reasons.
  */
 public class HttpSynapseClient implements SynapseClient {
 
@@ -51,23 +53,24 @@ public class HttpSynapseClient implements SynapseClient {
 		Map<String, String> body = new LinkedHashMap<>();
 		body.put("username", username);
 		body.put("password", password);
-		JsonNode json = check(call(() -> http.postJson(authUrl + "/login2", null, body)));
+		JsonNode json = call("POST /auth/v1/login2", () -> http.postJson(authUrl + "/login2", null, body));
 		String token = text(json, "accessToken");
 		if (token == null) {
-			throw new SynapseClientException(502, "login2 returned no accessToken", null);
+			throw new SynapseClientException("POST /auth/v1/login2", 502, "login2 returned no accessToken", null, null, null);
 		}
 		return token;
 	}
 
 	@Override
 	public SynapseUserProfile getMyUserProfile(String accessToken) {
-		JsonNode json = check(call(() -> http.getJson(repoUrl + "/userProfile", accessToken)));
+		JsonNode json = call("GET /userProfile", () -> http.getJson(repoUrl + "/userProfile", accessToken));
 		return new SynapseUserProfile(text(json, "ownerId"), text(json, "userName"));
 	}
 
 	@Override
 	public List<PathEntry> getEntityPath(String accessToken, String entityId) {
-		JsonNode json = check(call(() -> http.getJson(repoUrl + "/entity/" + enc(entityId) + "/path", accessToken)));
+		JsonNode json = call("GET /entity/{id}/path",
+				() -> http.getJson(repoUrl + "/entity/" + enc(entityId) + "/path", accessToken));
 		List<PathEntry> path = new ArrayList<>();
 		for (JsonNode h : json.path("path")) {
 			path.add(new PathEntry(text(h, "id"), text(h, "name"), text(h, "type")));
@@ -77,13 +80,15 @@ public class HttpSynapseClient implements SynapseClient {
 
 	@Override
 	public EntityPermissions getEntityPermissions(String accessToken, String entityId) {
-		JsonNode json = check(call(() -> http.getJson(repoUrl + "/entity/" + enc(entityId) + "/permissions", accessToken)));
+		JsonNode json = call("GET /entity/{id}/permissions",
+				() -> http.getJson(repoUrl + "/entity/" + enc(entityId) + "/permissions", accessToken));
 		return new EntityPermissions(json.path("canDownload").asBoolean(false), json.path("canUpload").asBoolean(false));
 	}
 
 	@Override
 	public UploadDestination getDefaultUploadDestination(String accessToken, String containerId) {
-		JsonNode j = check(call(() -> http.getJson(fileUrl + "/entity/" + enc(containerId) + "/uploadDestination", accessToken)));
+		JsonNode j = call("GET /file/v1/entity/{id}/uploadDestination",
+				() -> http.getJson(fileUrl + "/entity/" + enc(containerId) + "/uploadDestination", accessToken));
 		Long storageLocationId = j.hasNonNull("storageLocationId") ? j.get("storageLocationId").asLong() : null;
 		return new UploadDestination(text(j, "concreteType"), storageLocationId, text(j, "bucket"), text(j, "baseKey"),
 				text(j, "brokerUrl"), text(j, "endpointUrl"), text(j, "keyPrefix"), text(j, "roleArn"),
@@ -103,15 +108,22 @@ public class HttpSynapseClient implements SynapseClient {
 		JsonHttp.Response run();
 	}
 
-	private static JsonHttp.Response call(Call c) {
+	/**
+	 * @param endpoint the call as a template, without ids or tokens, for {@link SynapseClientException#describe()}
+	 */
+	private static JsonNode call(String endpoint, Call c) {
+		long started = System.nanoTime();
+		JsonHttp.Response r;
 		try {
-			return c.run();
+			r = c.run();
 		} catch (UncheckedIOException e) {
-			throw new SynapseClientException("Synapse is unreachable: " + e.getMessage(), e);
+			throw new SynapseClientException(endpoint, 0, "Synapse is unreachable: " + e.getMessage(), null,
+					Duration.ofNanos(System.nanoTime() - started), e);
 		}
+		return check(endpoint, r, Duration.ofNanos(System.nanoTime() - started));
 	}
 
-	private static JsonNode check(JsonHttp.Response r) {
+	private static JsonNode check(String endpoint, JsonHttp.Response r, Duration elapsed) {
 		if (r.isSuccess()) {
 			return r.json();
 		}
@@ -128,6 +140,6 @@ public class HttpSynapseClient implements SynapseClient {
 		} catch (RuntimeException notJson) {
 			// keep the generic reason
 		}
-		throw new SynapseClientException(r.status(), reason, errorCode);
+		throw new SynapseClientException(endpoint, r.status(), reason, errorCode, elapsed, null);
 	}
 }

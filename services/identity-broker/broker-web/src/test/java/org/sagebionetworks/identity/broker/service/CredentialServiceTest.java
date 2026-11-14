@@ -1,6 +1,7 @@
 package org.sagebionetworks.identity.broker.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,11 +9,15 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.UncheckedIOException;
+import java.net.http.HttpTimeoutException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -27,6 +32,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.identity.audit.AuditEntry;
 import org.sagebionetworks.identity.broker.TestConfigs;
 import org.sagebionetworks.identity.broker.aws.AssumedSession;
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager;
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager.ProjectBucket;
 import org.sagebionetworks.identity.broker.aws.ProjectKeyManager;
 import org.sagebionetworks.identity.broker.aws.SessionRequest;
 import org.sagebionetworks.identity.broker.aws.StsSessionIssuer;
@@ -52,7 +59,8 @@ public class CredentialServiceTest {
 	static final String SYN = "Bearer synapse-token-A";
 	static final String SUB_A = "kc-a";
 	static final String USER_A = "3350001";
-	static final String BUCKET = "sandbox-user-signed-data";
+	/** Project syn100's own bucket, from the broker's template. */
+	static final String BUCKET = "sandbox-project-100";
 	static final String KEY = "arn:aws:kms:us-east-1:000000000000:key/k-100";
 	static final String SESSION_ARN = "arn:aws:sts::000000000000:assumed-role/synapse-user-data/u3350001-p100";
 
@@ -64,6 +72,8 @@ public class CredentialServiceTest {
 	SynapseClient synapse;
 	@Mock
 	ProjectKeyManager keys;
+	@Mock
+	ProjectBucketManager buckets;
 	@Mock
 	StsSessionIssuer sts;
 	@Mock
@@ -77,7 +87,7 @@ public class CredentialServiceTest {
 
 	static UploadDestination dest(String type, String bucket, String roleArn, String externalId, String kmsKeyArn) {
 		return new UploadDestination(type, 7L, bucket, null, "http://127.0.0.1:8190/identity-broker/v1", null,
-				"100/" + USER_A + "/", roleArn, externalId, kmsKeyArn);
+				USER_A + "/", roleArn, externalId, kmsKeyArn);
 	}
 
 	static UploadDestination userSigned() {
@@ -86,7 +96,7 @@ public class CredentialServiceTest {
 
 	@BeforeEach
 	public void before() {
-		service = new CredentialService(TestConfigs.config(), verifier, bindings, synapse, keys, sts,
+		service = new CredentialService(TestConfigs.config(), verifier, bindings, synapse, keys, buckets, sts,
 				new AuditRecorder(auditDao), Clock.fixed(NOW, ZoneOffset.UTC));
 		lenient().when(verifier.verifyAuthorizationHeader(LOGIN)).thenReturn(
 				new LoginClaims(SUB_A, "identity-broker-sdk", "researcher", "r@example.org", true, false, NOW.plusSeconds(300)));
@@ -97,6 +107,8 @@ public class CredentialServiceTest {
 		lenient().when(synapse.getEntityPermissions("synapse-token-A", "syn102")).thenReturn(new EntityPermissions(true, true));
 		lenient().when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101")).thenReturn(userSigned());
 		lenient().when(keys.getOrCreateProjectKey("100")).thenReturn(KEY);
+		lenient().when(buckets.bucketName("100")).thenReturn(BUCKET);
+		lenient().when(buckets.ensureProjectBucket("100", KEY)).thenReturn(new ProjectBucket(BUCKET, false));
 		lenient().when(sts.assume(any())).thenReturn(
 				new AssumedSession("ASIA1", "secret", "session-token", NOW.plusSeconds(3600), SESSION_ARN));
 		lenient().when(auditDao.append(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -140,8 +152,9 @@ public class CredentialServiceTest {
 		assertEquals("", r.baseKey());
 		assertEquals("100", r.projectId());
 		assertEquals(USER_A, r.userId());
-		assertEquals("100/", r.readPrefix());
-		assertEquals("100/3350001/", r.writePrefix());
+		// The project is the bucket: read all of it, write under the caller's own folder.
+		assertEquals("", r.readPrefix());
+		assertEquals("3350001/", r.writePrefix());
 		assertEquals(KEY, r.kmsKeyArn());
 		assertEquals("synapse-3350001", r.sourceIdentity());
 		assertEquals(SESSION_ARN, r.sessionArn());
@@ -152,7 +165,10 @@ public class CredentialServiceTest {
 		assertEquals("u3350001-p100", session.getValue().roleSessionName());
 		assertEquals(3600, session.getValue().durationSeconds());
 		assertNull(session.getValue().externalId());
-		assertTrue(session.getValue().sessionPolicy().contains("arn:aws:s3:::sandbox-user-signed-data/100/3350001/*"));
+		assertTrue(session.getValue().sessionPolicy().contains("arn:aws:s3:::sandbox-project-100/3350001/*"));
+		assertTrue(session.getValue().sessionPolicy().contains("arn:aws:s3:::sandbox-project-100/*"));
+		// The bucket is set up with the project's key before the session goes out.
+		verify(buckets).ensureProjectBucket("100", KEY);
 
 		AuditEntry row = onlyAuditRow();
 		assertEquals("CREDENTIALS", row.event());
@@ -274,6 +290,42 @@ public class CredentialServiceTest {
 		assertEquals(BrokerException.UPSTREAM_UNAVAILABLE, e.getCode());
 	}
 
+	static SynapseClientException timedOut(String endpoint) {
+		return new SynapseClientException(endpoint, 0, "Synapse is unreachable: request timed out", null,
+				Duration.ofMillis(15_004), new UncheckedIOException(new HttpTimeoutException("request timed out")));
+	}
+
+	@Test
+	public void testSlowSynapseNamesTheCallInTheReason() {
+		// The backend under load: the broker gives up after its HTTP client's timeout.
+		when(synapse.getEntityPath("synapse-token-A", "syn102")).thenThrow(timedOut("GET /entity/{id}/path"));
+		BrokerException e = refused("read_write");
+		assertEquals(502, e.getStatus());
+		assertEquals(BrokerException.UPSTREAM_UNAVAILABLE, e.getCode());
+		assertEquals("Synapse GET /entity/{id}/path timed out after 15s", e.getMessage());
+		assertFalse(e.getMessage().contains("synapse-token-A"));
+		assertDeniedAudit(BrokerException.UPSTREAM_UNAVAILABLE);
+		assertNoSession();
+	}
+
+	@Test
+	public void testSlowProfileNamesTheCallInTheReason() {
+		when(synapse.getMyUserProfile("synapse-token-A")).thenThrow(timedOut("GET /userProfile"));
+		BrokerException e = refused("read_only");
+		assertEquals(BrokerException.UPSTREAM_UNAVAILABLE, e.getCode());
+		assertEquals("Synapse GET /userProfile timed out after 15s", e.getMessage());
+	}
+
+	@Test
+	public void testSynapseServerErrorNamesTheCall() {
+		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101")).thenThrow(new SynapseClientException(
+				"GET /file/v1/entity/{id}/uploadDestination", 503, "overloaded", null, Duration.ofMillis(200), null));
+		BrokerException e = refused("read_write");
+		assertEquals(502, e.getStatus());
+		assertEquals("Synapse GET /file/v1/entity/{id}/uploadDestination answered 503 after 0.2s: overloaded", e.getMessage());
+		assertNoSession();
+	}
+
 	// ---- 4./5. project and permission ----
 
 	@Test
@@ -331,9 +383,86 @@ public class CredentialServiceTest {
 	}
 
 	@Test
+	public void testAnotherProjectsBucketRefused() {
+		// Synapse (or a compromised backend) names project 200's bucket for a file of project 100.
+		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101"))
+				.thenReturn(dest(UploadDestination.USER_SIGNED_S3, "sandbox-project-200", null, null, null));
+		BrokerException e = refused("read_write");
+		assertEquals(400, e.getStatus());
+		assertEquals(BrokerException.NOT_USER_SIGNED_STORAGE, e.getCode());
+		assertTrue(e.getMessage().contains("sandbox-project-100"), e.getMessage());
+		assertDeniedAudit(BrokerException.NOT_USER_SIGNED_STORAGE);
+		verifyNoInteractions(keys);
+		verify(buckets, never()).ensureProjectBucket(anyString(), anyString());
+		assertNoSession();
+	}
+
+	@Test
+	public void testProjectBucketTakesNoPartnerSettings() {
+		// A project's own bucket always uses Sage's role and the project's key: a destination cannot pick another.
+		for (UploadDestination d : List.of(dest(UploadDestination.USER_SIGNED_S3, BUCKET, null, null, "arn:aws:kms:elsewhere"),
+				dest(UploadDestination.USER_SIGNED_S3, BUCKET, TestConfigs.PARTNER_ROLE, null, null),
+				dest(UploadDestination.USER_SIGNED_S3, BUCKET, null, "ext", null))) {
+			when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101")).thenReturn(d);
+			assertEquals(BrokerException.NOT_USER_SIGNED_STORAGE, refused("read_write").getCode());
+		}
+		verifyNoInteractions(keys);
+		assertNoSession();
+	}
+
+	@Test
+	public void testSageRoleNamedExplicitly() {
+		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101"))
+				.thenReturn(dest(UploadDestination.USER_SIGNED_S3, BUCKET, TestConfigs.ROLE, null, null));
+		assertEquals(KEY, request("read_write").kmsKeyArn());
+	}
+
+	@Test
+	public void testFirstRequestCreatesTheBucketAndAuditsIt() {
+		when(buckets.ensureProjectBucket("100", KEY)).thenReturn(new ProjectBucket(BUCKET, true));
+		request("read_write");
+		ArgumentCaptor<AuditEntry> rows = ArgumentCaptor.forClass(AuditEntry.class);
+		verify(auditDao, times(2)).append(rows.capture());
+		AuditEntry created = rows.getAllValues().get(0);
+		assertEquals("BUCKET_CREATED", created.event());
+		assertEquals("CREATED s3://sandbox-project-100", created.outcome());
+		assertEquals("100", created.projectId());
+		assertEquals(USER_A, created.synapseUserId());
+		assertEquals(SUB_A, created.loginSub());
+		assertEquals("CREDENTIALS", rows.getAllValues().get(1).event());
+	}
+
+	@Test
+	public void testBucketAuditFailureDoesNotFailTheRequest() {
+		when(buckets.ensureProjectBucket("100", KEY)).thenReturn(new ProjectBucket(BUCKET, true));
+		when(auditDao.append(any())).thenThrow(new RuntimeException("db hiccup")).thenAnswer(inv -> inv.getArgument(0));
+		assertEquals(BUCKET, request("read_write").bucket());
+	}
+
+	@Test
+	public void testBucketSetupFailure() {
+		when(buckets.ensureProjectBucket("100", KEY)).thenThrow(new RuntimeException("PutBucketPolicy on sandbox-project-100 failed: Access Denied"));
+		BrokerException e = refused("read_write");
+		assertEquals(502, e.getStatus());
+		assertEquals(BrokerException.UPSTREAM_UNAVAILABLE, e.getCode());
+		assertTrue(e.getMessage().contains("PutBucketPolicy on sandbox-project-100"), e.getMessage());
+		assertDeniedAudit(BrokerException.UPSTREAM_UNAVAILABLE);
+		assertNoSession();
+	}
+
+	@Test
 	public void testPartnerRoleNotOnAllowList() {
 		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101")).thenReturn(dest(
-				UploadDestination.USER_SIGNED_S3, BUCKET, "arn:aws:iam::999999999999:role/evil", "x", "arn:aws:kms:k"));
+				UploadDestination.USER_SIGNED_S3, "partner-bucket", "arn:aws:iam::999999999999:role/evil", "x", "arn:aws:kms:k"));
+		assertEquals(BrokerException.NOT_USER_SIGNED_STORAGE, refused("read_write").getCode());
+		assertNoSession();
+	}
+
+	@Test
+	public void testPartnerBucketNeedsPartnerRole() {
+		// Sage's role reaches project buckets only.
+		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101")).thenReturn(dest(
+				UploadDestination.USER_SIGNED_S3, "partner-bucket", null, null, "arn:aws:kms:us-east-1:222222222222:key/p"));
 		assertEquals(BrokerException.NOT_USER_SIGNED_STORAGE, refused("read_write").getCode());
 		assertNoSession();
 	}
@@ -352,19 +481,18 @@ public class CredentialServiceTest {
 				dest(UploadDestination.USER_SIGNED_S3, "partner-bucket", TestConfigs.PARTNER_ROLE, "ext-1", partnerKey));
 		CredentialResponse r = request("read_write");
 		assertEquals(partnerKey, r.kmsKeyArn());
+		assertEquals("partner-bucket", r.bucket());
+		// A partner's bucket holds many projects: {baseKey/}{projectId}/{userId}/.
+		assertEquals("100/", r.readPrefix());
+		assertEquals("100/3350001/", r.writePrefix());
 		ArgumentCaptor<SessionRequest> session = ArgumentCaptor.forClass(SessionRequest.class);
 		verify(sts).assume(session.capture());
 		assertEquals(TestConfigs.PARTNER_ROLE, session.getValue().roleArn());
 		assertEquals("ext-1", session.getValue().externalId());
+		assertTrue(session.getValue().sessionPolicy().contains("arn:aws:s3:::partner-bucket/100/3350001/*"));
 		verifyNoInteractions(keys);
-	}
-
-	@Test
-	public void testDestinationCannotPickKeyForSageRole() {
-		// A kmsKeyArn without a partner role is ignored: Sage's role always uses the project key.
-		when(synapse.getDefaultUploadDestination("synapse-token-A", "syn101"))
-				.thenReturn(dest(UploadDestination.USER_SIGNED_S3, BUCKET, null, null, "arn:aws:kms:elsewhere"));
-		assertEquals(KEY, request("read_write").kmsKeyArn());
+		// The broker creates no partner bucket.
+		verify(buckets, never()).ensureProjectBucket(anyString(), anyString());
 	}
 
 	// ---- 8./9. session and audit ----

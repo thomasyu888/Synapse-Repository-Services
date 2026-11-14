@@ -32,11 +32,20 @@ public class AuditRecorder {
 
 	public void recordDenial(String loginSub, String synapseUserId, String projectId, String entityId,
 			String permission, String code) {
+		recordQuietly(AuditEntry.draft(AuditEvent.DENIED, loginSub, synapseUserId, projectId, entityId, permission,
+				"DENIED", code, null, null));
+	}
+
+	/**
+	 * Writes a row that must not fail the request it belongs to, such as a denial, or a bucket that now exists
+	 * whatever happens next. A failure is logged.
+	 */
+	public void recordQuietly(AuditEntry draft) {
 		try {
-			dao.append(AuditEntry.draft(AuditEvent.DENIED, loginSub, synapseUserId, projectId, entityId, permission,
-					"DENIED", code, null, null));
+			dao.append(draft);
 		} catch (RuntimeException e) {
-			LOG.log(Level.ERROR, "Audit append for a denial (" + code + ") failed: " + e.getMessage(), e);
+			LOG.log(Level.ERROR, "Audit append for " + draft.event() + " (" + (draft.code() != null ? draft.code()
+					: draft.outcome()) + ") failed: " + e.getMessage(), e);
 		}
 	}
 }

@@ -2,9 +2,11 @@ package org.sagebionetworks.identity.broker.config;
 
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager;
 import org.sagebionetworks.identity.http.JsonHttp;
 import org.sagebionetworks.identity.synapse.HttpSynapseClient;
 
@@ -13,6 +15,14 @@ import org.sagebionetworks.identity.synapse.HttpSynapseClient;
  * "Broker configuration"). The AWS keys themselves are not read here: the AWS
  * SDK's default chain reads AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (in the
  * sandbox) or the task role (in AWS).
+ * <p>
+ * Each project's bucket is named from {@code BROKER_PROJECT_BUCKET_TEMPLATE} (e.g.
+ * {@code synapse-prod-project-{projectId}}), never from what Synapse says. Its bucket policy names three kinds of
+ * principal as IAM ARN patterns ({@code ArnLike}), so that a bucket created by one stack instance still admits the
+ * next one's roles: {@code BROKER_USER_DATA_ROLE_ARN_PATTERNS} (default: the user-data role),
+ * {@code BROKER_BACKEND_PRINCIPAL_ARNS} (the Synapse backend, which may only check objects; default: the account root,
+ * as LocalStack's default credentials are) and {@code BROKER_PRINCIPAL_ARN_PATTERNS} (the broker itself; default:
+ * its principal). {@code BROKER_ALLOWED_BUCKETS} lists partner buckets only.
  */
 public record BrokerConfig(
 		String issuer,
@@ -32,6 +42,12 @@ public record BrokerConfig(
 		String region,
 		String userDataRoleArn,
 		String brokerPrincipalArn,
+		String projectBucketTemplate,
+		List<String> userDataRoleArnPatterns,
+		List<String> backendPrincipalArns,
+		List<String> brokerPrincipalArnPatterns,
+		String stack,
+		boolean s3RequireTls,
 		Set<String> allowedBuckets,
 		Set<String> allowedRoleArns,
 		int sessionDurationSeconds,
@@ -50,6 +66,10 @@ public record BrokerConfig(
 		String issuer = JsonHttp.trimTrailingSlash(e.required("BROKER_ISSUER"));
 		String repoUrl = JsonHttp.trimTrailingSlash(e.required("BROKER_SYNAPSE_REPO_URL"));
 		String roleArn = e.required("BROKER_USER_DATA_ROLE_ARN");
+		String brokerArn = e.get("BROKER_PRINCIPAL_ARN", "arn:aws:iam::" + accountOf(roleArn) + ":user/identity-broker");
+		String s3PublicEndpoint = e.get("BROKER_S3_PUBLIC_ENDPOINT", null);
+		String bucketTemplate = e.get("BROKER_PROJECT_BUCKET_TEMPLATE", "sandbox-project-" + ProjectBucketManager.PROJECT_ID);
+		ProjectBucketManager.validateTemplate(bucketTemplate);
 		return new BrokerConfig(
 				issuer,
 				e.get("BROKER_JWKS_URL", issuer + "/protocol/openid-connect/certs"),
@@ -64,11 +84,19 @@ public record BrokerConfig(
 				e.get("BROKER_SYNAPSE_AUTH_URL", HttpSynapseClient.sibling(repoUrl, "auth")),
 				e.get("BROKER_SYNAPSE_FILE_URL", HttpSynapseClient.sibling(repoUrl, "file")),
 				e.get("BROKER_AWS_ENDPOINT", null),
-				e.get("BROKER_S3_PUBLIC_ENDPOINT", null),
+				s3PublicEndpoint,
 				e.get("AWS_REGION", "us-east-1"),
 				roleArn,
-				e.get("BROKER_PRINCIPAL_ARN", "arn:aws:iam::" + accountOf(roleArn) + ":user/identity-broker"),
-				e.set("BROKER_ALLOWED_BUCKETS", "sandbox-user-signed-data"),
+				brokerArn,
+				bucketTemplate,
+				e.list("BROKER_USER_DATA_ROLE_ARN_PATTERNS", roleArn),
+				e.list("BROKER_BACKEND_PRINCIPAL_ARNS", "arn:aws:iam::" + accountOf(roleArn) + ":root"),
+				e.list("BROKER_PRINCIPAL_ARN_PATTERNS", brokerArn),
+				e.get("BROKER_STACK", "sandbox"),
+				// Plain-HTTP S3 (the sandbox's emulator) cannot require TLS.
+				Boolean.parseBoolean(e.get("BROKER_S3_REQUIRE_TLS",
+						String.valueOf(s3PublicEndpoint == null || s3PublicEndpoint.startsWith("https:")))),
+				e.set("BROKER_ALLOWED_BUCKETS", ""),
 				e.set("BROKER_ALLOWED_ROLE_ARNS", ""),
 				Integer.parseInt(e.get("BROKER_SESSION_DURATION_SECONDS", "3600")),
 				e.required("BROKER_DB_URL"),
@@ -103,10 +131,15 @@ public record BrokerConfig(
 		}
 
 		Set<String> set(String name, String defaultValue) {
+			return Set.copyOf(list(name, defaultValue));
+		}
+
+		/** A comma-separated list, in order, without blanks or repeats. */
+		List<String> list(String name, String defaultValue) {
 			String v = get(name, defaultValue);
 			Set<String> s = new LinkedHashSet<>();
 			Arrays.stream(v.split(",")).map(String::trim).filter(x -> !x.isEmpty()).forEach(s::add);
-			return Set.copyOf(s);
+			return List.copyOf(s);
 		}
 	}
 }

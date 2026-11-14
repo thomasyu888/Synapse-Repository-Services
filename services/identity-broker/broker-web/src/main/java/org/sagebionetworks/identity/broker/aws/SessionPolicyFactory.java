@@ -9,6 +9,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * repository-managers' sts-policy-template.json.vtp: list under the prefix,
  * object access under the prefix, plus the project's KMS key. The session can
  * only ever be narrower than the role's own ABAC policy.
+ * <p>
+ * In a project's own bucket {@code readPrefix} is empty (the whole bucket) and
+ * {@code writePrefix} is {@code {userId}/}; in a partner's bucket they are
+ * {@code {baseKey/}{projectId}/} and {@code {baseKey/}{projectId}/{userId}/}.
  * <ul>
  * <li>read_only: List, Get and GetObjectAttributes under {@code readPrefix};
  * kms:Decrypt on the key.</li>
@@ -31,7 +35,10 @@ public final class SessionPolicyFactory {
 
 		ObjectNode list = statement(statements, "ListProjectPrefix", "s3:ListBucket");
 		list.putArray("Resource").add("arn:aws:s3:::" + bucket);
-		list.putObject("Condition").putObject("StringLike").putArray("s3:prefix").add(readPrefix + "*");
+		if (!readPrefix.isEmpty()) {
+			// A listing without a prefix has no s3:prefix, which a condition would refuse: only a prefix narrows.
+			list.putObject("Condition").putObject("StringLike").putArray("s3:prefix").add(readPrefix + "*");
+		}
 
 		ObjectNode read = statement(statements, "ReadProjectObjects", "s3:GetObject", "s3:GetObjectAttributes");
 		read.putArray("Resource").add("arn:aws:s3:::" + bucket + "/" + readPrefix + "*");
@@ -65,14 +72,9 @@ public final class SessionPolicyFactory {
 		return s;
 	}
 
-	/** {@code {baseKey/}{projectId}/} */
+	/** A partner bucket's prefix for a project: {@code {baseKey/}{projectId}/} */
 	public static String readPrefix(String baseKey, String projectId) {
 		return basePrefix(baseKey) + projectId + "/";
-	}
-
-	/** {@code {baseKey/}{projectId}/{userId}/} */
-	public static String writePrefix(String baseKey, String projectId, String userId) {
-		return readPrefix(baseKey, projectId) + userId + "/";
 	}
 
 	static String basePrefix(String baseKey) {

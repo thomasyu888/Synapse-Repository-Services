@@ -21,7 +21,8 @@ public final class TestConfigs {
 		env.put("BROKER_AWS_ENDPOINT", "http://localstack:4566");
 		env.put("BROKER_S3_PUBLIC_ENDPOINT", "http://localhost.localstack.cloud:4566");
 		env.put("BROKER_USER_DATA_ROLE_ARN", ROLE);
-		env.put("BROKER_ALLOWED_BUCKETS", "sandbox-user-signed-data,partner-bucket");
+		// Partner buckets only: each project's own bucket comes from the template (default sandbox-project-{projectId}).
+		env.put("BROKER_ALLOWED_BUCKETS", "partner-bucket");
 		env.put("BROKER_ALLOWED_ROLE_ARNS", PARTNER_ROLE);
 		env.put("BROKER_DB_URL", "jdbc:mysql://identity-mysql:3306/identitybroker");
 		env.put("BROKER_DB_PASSWORD", "identitybroker-pass");

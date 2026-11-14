@@ -7,6 +7,7 @@ import java.time.Duration;
 import javax.sql.DataSource;
 
 import org.apache.commons.dbcp2.BasicDataSource;
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager;
 import org.sagebionetworks.identity.broker.aws.ProjectKeyManager;
 import org.sagebionetworks.identity.broker.aws.StsSessionIssuer;
 import org.sagebionetworks.identity.broker.dao.AuditDao;
@@ -35,6 +36,8 @@ import software.amazon.awssdk.http.apache.ApacheHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.kms.KmsClient;
 import software.amazon.awssdk.services.kms.KmsClientBuilder;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.StsClientBuilder;
 
@@ -149,6 +152,25 @@ public class BrokerAppConfig {
 		return new ProjectKeyManager(kms, config.brokerPrincipalArn(), config.userDataRoleArn());
 	}
 
+	/** Bucket settings only: the broker never reads or writes an object. */
+	@Bean(destroyMethod = "close")
+	public S3Client s3Client(BrokerConfig config) {
+		S3ClientBuilder b = S3Client.builder()
+				.region(Region.of(config.region()))
+				.credentialsProvider(DefaultCredentialsProvider.builder().build())
+				.httpClientBuilder(ApacheHttpClient.builder());
+		if (config.awsEndpoint() != null) {
+			// An emulator such as LocalStack: no per-bucket host names.
+			b.endpointOverride(URI.create(config.awsEndpoint())).forcePathStyle(true);
+		}
+		return b.build();
+	}
+
+	@Bean
+	public ProjectBucketManager projectBucketManager(S3Client s3, BrokerConfig config) {
+		return new ProjectBucketManager(s3, config);
+	}
+
 	@Bean
 	public StsSessionIssuer stsSessionIssuer(StsClient sts) {
 		return new StsSessionIssuer(sts);
@@ -156,8 +178,9 @@ public class BrokerAppConfig {
 
 	@Bean
 	public CredentialService credentialService(BrokerConfig config, LoginTokenVerifier verifier, BindingDao bindings,
-			SynapseClient synapse, ProjectKeyManager keys, StsSessionIssuer sessions, AuditRecorder audit, Clock clock) {
-		return new CredentialService(config, verifier, bindings, synapse, keys, sessions, audit, clock);
+			SynapseClient synapse, ProjectKeyManager keys, ProjectBucketManager buckets, StsSessionIssuer sessions,
+			AuditRecorder audit, Clock clock) {
+		return new CredentialService(config, verifier, bindings, synapse, keys, buckets, sessions, audit, clock);
 	}
 
 	@Bean

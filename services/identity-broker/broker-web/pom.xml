@@ -77,9 +77,29 @@
 				</exclusion>
 			</exclusions>
 		</dependency>
+		<!-- S3: the broker creates each project's bucket and sets its policy; no object access -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
 		<dependency>
 			<groupId>software.amazon.awssdk</groupId>
 			<artifactId>apache-client</artifactId>
+		</dependency>
+		<!-- SLF4J's provider for java.util.logging, which Tomcat's log is: without one, whatever logs through
+			SLF4J (the AWS SDK, Spring through commons-logging) is silent. The broker itself uses System.Logger,
+			which reaches java.util.logging directly. -->
+		<dependency>
+			<groupId>org.slf4j</groupId>
+			<artifactId>slf4j-jdk14</artifactId>
+			<version>${slf4j.version}</version>
+			<scope>runtime</scope>
 		</dependency>
 
 		<dependency>

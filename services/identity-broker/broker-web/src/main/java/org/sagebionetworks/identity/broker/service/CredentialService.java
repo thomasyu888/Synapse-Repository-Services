@@ -10,6 +10,8 @@ import org.sagebionetworks.identity.audit.AuditEntry;
 import org.sagebionetworks.identity.audit.AuditEvent;
 import org.sagebionetworks.identity.broker.aws.AssumedSession;
 import org.sagebionetworks.identity.broker.aws.Permission;
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager;
+import org.sagebionetworks.identity.broker.aws.ProjectBucketManager.ProjectBucket;
 import org.sagebionetworks.identity.broker.aws.ProjectKeyManager;
 import org.sagebionetworks.identity.broker.aws.SessionPolicyFactory;
 import org.sagebionetworks.identity.broker.aws.SessionRequest;
@@ -33,6 +35,12 @@ import org.springframework.dao.DuplicateKeyException;
  * POST /credentials and POST /link: the broker's checks, in the contract's
  * order. Every Synapse call uses the user's own Synapse token; the login
  * token decides who the user is, through the broker's own binding table.
+ * <p>
+ * Sessions go to the project's own bucket, which the broker names from its
+ * template and creates on first use, never to a bucket Synapse names; or to
+ * a partner's bucket on the broker's allow-list, with the partner's role and
+ * key. Every failed upstream call (Synapse, KMS, S3, STS) is logged with what
+ * failed, and the refusal's reason says which.
  */
 public class CredentialService {
 
@@ -43,17 +51,20 @@ public class CredentialService {
 	private final BindingDao bindings;
 	private final SynapseClient synapse;
 	private final ProjectKeyManager keys;
+	private final ProjectBucketManager buckets;
 	private final StsSessionIssuer sessions;
 	private final AuditRecorder audit;
 	private final Clock clock;
 
 	public CredentialService(BrokerConfig config, LoginTokenVerifier loginTokens, BindingDao bindings,
-			SynapseClient synapse, ProjectKeyManager keys, StsSessionIssuer sessions, AuditRecorder audit, Clock clock) {
+			SynapseClient synapse, ProjectKeyManager keys, ProjectBucketManager buckets, StsSessionIssuer sessions,
+			AuditRecorder audit, Clock clock) {
 		this.config = config;
 		this.loginTokens = loginTokens;
 		this.bindings = bindings;
 		this.synapse = synapse;
 		this.keys = keys;
+		this.buckets = buckets;
 		this.sessions = sessions;
 		this.audit = audit;
 		this.clock = clock;
@@ -132,31 +143,36 @@ public class CredentialService {
 		PathEntry self = path.get(path.size() - 1);
 		String containerId = self.isContainer() ? self.id() : path.get(path.size() - 2).id();
 		UploadDestination dest = synapseCall(() -> synapse.getDefaultUploadDestination(synapseToken, containerId));
-		Target target = target(dest);
+		Target target = target(dest, projectId);
 
-		// 7. KMS key.
+		// 7. KMS key: the project's own, unless a partner brings theirs.
 		String kmsKeyArn = target.kmsKeyArn;
 		if (kmsKeyArn == null) {
 			try {
 				kmsKeyArn = keys.getOrCreateProjectKey(projectId);
 			} catch (RuntimeException e) {
 				LOG.log(Level.ERROR, "KMS key for project " + projectId + " failed: " + e.getMessage(), e);
-				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, "AWS KMS refused or failed");
+				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE,
+						"AWS KMS refused or failed for the key of project " + projectId);
 			}
 		}
 
+		// 7b. The project's bucket, created on first use with the project's key as its default encryption.
+		if (target.projectBucket) {
+			ensureProjectBucket(ctx, login.subject(), projectId, kmsKeyArn);
+		}
+
 		// 8. Session.
-		String readPrefix = SessionPolicyFactory.readPrefix(dest.baseKey(), projectId);
-		String writePrefix = permission == Permission.READ_WRITE
-				? SessionPolicyFactory.writePrefix(dest.baseKey(), projectId, userId)
-				: null;
-		String policy = SessionPolicyFactory.build(dest.bucket(), readPrefix, writePrefix, kmsKeyArn, permission);
+		String readPrefix = target.readPrefix;
+		String writePrefix = permission == Permission.READ_WRITE ? readPrefix + userId + "/" : null;
+		String policy = SessionPolicyFactory.build(target.bucket, readPrefix, writePrefix, kmsKeyArn, permission);
 		AssumedSession session;
 		try {
 			session = sessions.assume(new SessionRequest(target.roleArn, target.externalId, userId, projectId, policy,
 					config.sessionDurationSeconds()));
 		} catch (RuntimeException e) {
-			LOG.log(Level.ERROR, "AssumeRole failed: " + e.getMessage(), e);
+			LOG.log(Level.ERROR, "AssumeRole on " + target.roleArn + " for u" + userId + "-p" + projectId + " failed: "
+					+ e.getMessage(), e);
 			throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, "AWS STS refused or failed");
 		}
 
@@ -165,38 +181,71 @@ public class CredentialService {
 				permission.wire(), "ALLOWED", null, session.sessionArn(), null));
 
 		return new CredentialResponse(session.accessKeyId(), session.secretAccessKey(), session.sessionToken(),
-				session.expiration().toString(), config.region(), config.s3PublicEndpoint(), dest.bucket(),
-				dest.baseKey() == null ? "" : dest.baseKey(), projectId, userId, readPrefix, writePrefix, kmsKeyArn,
-				"synapse-" + userId, session.sessionArn());
+				session.expiration().toString(), config.region(), config.s3PublicEndpoint(), target.bucket,
+				target.baseKey, projectId, userId, readPrefix, writePrefix, kmsKeyArn, "synapse-" + userId,
+				session.sessionArn());
 	}
 
-	/** The role, external id and key to use for a destination. */
-	private record Target(String roleArn, String externalId, String kmsKeyArn) {
+	/**
+	 * Where a session goes: the bucket, the role, external id and key, and the prefix the session reads under (the
+	 * user writes under {@code readPrefix + userId/}). {@code projectBucket} is the project's own bucket, which the
+	 * broker creates.
+	 */
+	private record Target(String bucket, boolean projectBucket, String baseKey, String readPrefix, String roleArn,
+			String externalId, String kmsKeyArn) {
 	}
 
-	Target target(UploadDestination dest) {
+	Target target(UploadDestination dest, String projectId) {
 		if (dest == null || !dest.isUserSigned()) {
 			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE,
 					"The container's storage is not a UserSignedS3UploadDestination");
 		}
+		String projectBucket = buckets.bucketName(projectId);
+		if (projectBucket.equals(dest.bucket())) {
+			// The project is the bucket: objects go under {userId}/, with Sage's role and the project's key.
+			if (isPartnerRole(dest.roleArn()) || !isBlank(dest.externalId()) || !isBlank(dest.kmsKeyArn())) {
+				throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE,
+						"Project " + projectId + "'s own bucket takes no partner roleArn, externalId or kmsKeyArn");
+			}
+			return new Target(projectBucket, true, "", "", config.userDataRoleArn(), null, null);
+		}
 		if (dest.bucket() == null || !config.allowedBuckets().contains(dest.bucket())) {
-			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE,
-					"Bucket " + dest.bucket() + " is not on the broker's allow-list");
+			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE, "Bucket " + dest.bucket()
+					+ " is neither project " + projectId + "'s own bucket (" + projectBucket
+					+ ") nor a partner bucket on the broker's allow-list");
 		}
-		String roleArn = dest.roleArn();
-		if (roleArn == null || roleArn.isBlank() || roleArn.equals(config.userDataRoleArn())) {
-			// Sage's role and the broker's per-project key; a destination cannot pick the key.
-			return new Target(config.userDataRoleArn(), null, null);
+		// A partner's bucket holds many projects: {baseKey/}{projectId}/{userId}/, with the partner's role and key.
+		if (!isPartnerRole(dest.roleArn()) || !config.allowedRoleArns().contains(dest.roleArn())) {
+			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE, "Partner bucket " + dest.bucket()
+					+ " needs a partner role on the broker's allow-list, not " + dest.roleArn());
 		}
-		if (!config.allowedRoleArns().contains(roleArn)) {
-			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE,
-					"Partner role " + roleArn + " is not on the broker's allow-list");
-		}
-		if (dest.kmsKeyArn() == null || dest.kmsKeyArn().isBlank()) {
+		if (isBlank(dest.kmsKeyArn())) {
 			throw BrokerException.badRequest(BrokerException.NOT_USER_SIGNED_STORAGE,
 					"Partner storage must name its kmsKeyArn");
 		}
-		return new Target(roleArn, blankToNull(dest.externalId()), dest.kmsKeyArn());
+		return new Target(dest.bucket(), false, dest.baseKey() == null ? "" : dest.baseKey(),
+				SessionPolicyFactory.readPrefix(dest.baseKey(), projectId), dest.roleArn(),
+				blankToNull(dest.externalId()), dest.kmsKeyArn());
+	}
+
+	private boolean isPartnerRole(String roleArn) {
+		return !isBlank(roleArn) && !roleArn.equals(config.userDataRoleArn());
+	}
+
+	private void ensureProjectBucket(Ctx ctx, String loginSub, String projectId, String kmsKeyArn) {
+		ProjectBucket bucket;
+		try {
+			bucket = buckets.ensureProjectBucket(projectId, kmsKeyArn);
+		} catch (RuntimeException e) {
+			LOG.log(Level.ERROR, "Bucket for project " + projectId + " failed: " + e.getMessage(), e);
+			throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE,
+					"AWS S3 refused or failed to set up the bucket of project " + projectId + ": " + e.getMessage());
+		}
+		if (bucket.created()) {
+			// The bucket exists whatever happens next, so its row must not fail the request.
+			audit.recordQuietly(AuditEntry.draft(AuditEvent.BUCKET_CREATED, loginSub, ctx.userId, projectId,
+					ctx.entityId, ctx.permission, "CREATED s3://" + bucket.name(), null, null, null));
+		}
 	}
 
 	public LinkResponse link(String authorization, String synapseAuthorization) {
@@ -258,10 +307,12 @@ public class CredentialService {
 			}
 			return p;
 		} catch (SynapseClientException e) {
+			String what = logUpstreamFailure(e);
 			if (e.isUnavailable()) {
-				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, "Synapse is unavailable");
+				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, what);
 			}
-			throw BrokerException.forbidden(BrokerException.SYNAPSE_USER_MISMATCH, "Synapse refused the Synapse token");
+			throw BrokerException.forbidden(BrokerException.SYNAPSE_USER_MISMATCH,
+					"Synapse refused the Synapse token (" + what + ")");
 		}
 	}
 
@@ -280,20 +331,37 @@ public class CredentialService {
 		try {
 			return call.run();
 		} catch (SynapseClientException e) {
+			String what = logUpstreamFailure(e);
 			if (e.isUnavailable()) {
-				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, "Synapse is unavailable");
+				throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, what);
 			}
 			if (e.getStatus() == 404) {
-				throw new BrokerException(404, BrokerException.NOT_FOUND, "Synapse: " + e.getMessage());
+				throw new BrokerException(404, BrokerException.NOT_FOUND, what);
 			}
 			if (e.getStatus() == 401 || e.getStatus() == 403) {
-				throw BrokerException.forbidden(BrokerException.PERMISSION_DENIED, "Synapse: " + e.getMessage());
+				throw BrokerException.forbidden(BrokerException.PERMISSION_DENIED, what);
 			}
-			throw BrokerException.badRequest(BrokerException.INVALID_REQUEST, "Synapse: " + e.getMessage());
+			throw BrokerException.badRequest(BrokerException.INVALID_REQUEST, what);
 		}
 	}
 
+	/**
+	 * Logs a failed Synapse call: which call, its status or exception, and how long it took (never a token).
+	 * Synapse being down or slow is a WARNING; a refusal, which Synapse decides, is INFO.
+	 *
+	 * @return the same description, for the refusal's reason
+	 */
+	static String logUpstreamFailure(SynapseClientException e) {
+		String what = e.describe();
+		LOG.log(e.isUnavailable() ? Level.WARNING : Level.INFO, "Upstream failure: {0}", what);
+		return what;
+	}
+
 	private static String blankToNull(String s) {
-		return s == null || s.isBlank() ? null : s;
+		return isBlank(s) ? null : s;
+	}
+
+	private static boolean isBlank(String s) {
+		return s == null || s.isBlank();
 	}
 }

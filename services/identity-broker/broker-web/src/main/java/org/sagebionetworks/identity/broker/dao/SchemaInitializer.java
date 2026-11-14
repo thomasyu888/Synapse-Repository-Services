@@ -12,13 +12,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /**
  * Creates the broker's tables when missing, from the DDL files in
  * {@code schema/}, as Synapse's DDLUtils does with its {@code *-ddl.sql}
- * files. Waits for the database to accept connections first.
+ * files. Waits for the database to accept connections first. {@code Audit-events.sql} then gives an existing
+ * {@code AUDIT} table every event of {@link org.sagebionetworks.identity.audit.AuditEvent} (appending to an ENUM
+ * changes only the table's metadata).
  */
 public class SchemaInitializer {
 
 	private static final Logger LOG = System.getLogger(SchemaInitializer.class.getName());
 
-	public static final List<String> DDL_FILES = List.of("schema/Binding-ddl.sql", "schema/Audit-ddl.sql");
+	public static final List<String> DDL_FILES = List.of("schema/Binding-ddl.sql", "schema/Audit-ddl.sql",
+			"schema/Audit-events.sql");
 
 	private final JdbcTemplate jdbc;
 	private final int maxAttempts;

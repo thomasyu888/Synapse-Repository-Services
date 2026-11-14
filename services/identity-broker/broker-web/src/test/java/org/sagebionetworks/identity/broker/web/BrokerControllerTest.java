@@ -121,7 +121,7 @@ public class BrokerControllerTest {
 	public void testCredentials() throws Exception {
 		when(credentials.issueCredentials(eq("Bearer l"), eq("Bearer s"), eq(new CredentialRequest("syn102", "read_only"))))
 				.thenReturn(new CredentialResponse("ASIA1", "secret", "tok", "2026-11-13T13:00:00Z", "us-east-1",
-						"http://localhost.localstack.cloud:4566", "sandbox-user-signed-data", "", "100", "7", "100/", null,
+						"http://localhost.localstack.cloud:4566", "sandbox-project-100", "", "100", "7", "", null,
 						"arn:k", "synapse-7", "arn:s"));
 		mvc.perform(post("/credentials").header("Authorization", "Bearer l").header("X-Synapse-Authorization", "Bearer s")
 				.header("Origin", "http://127.0.0.1:8888")
@@ -129,7 +129,8 @@ public class BrokerControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(header().string("Access-Control-Allow-Origin", "http://127.0.0.1:8888"))
 				.andExpect(jsonPath("$.accessKeyId").value("ASIA1"))
-				.andExpect(jsonPath("$.readPrefix").value("100/"))
+				.andExpect(jsonPath("$.bucket").value("sandbox-project-100"))
+				.andExpect(jsonPath("$.readPrefix").value(""))
 				.andExpect(jsonPath("$.writePrefix").doesNotExist())
 				.andExpect(jsonPath("$.sourceIdentity").value("synapse-7"));
 	}

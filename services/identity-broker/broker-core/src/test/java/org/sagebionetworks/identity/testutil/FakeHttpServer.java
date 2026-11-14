@@ -31,6 +31,8 @@ public class FakeHttpServer implements AutoCloseable {
 	private final HttpServer server;
 	private final Map<String, Canned> routes = new ConcurrentHashMap<>();
 	public final List<Recorded> requests = new CopyOnWriteArrayList<>();
+	/** How long each answer waits, to make a client time out. */
+	public volatile long delayMillis;
 
 	public FakeHttpServer() throws IOException {
 		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -56,6 +58,13 @@ public class FakeHttpServer implements AutoCloseable {
 		String pq = ex.getRequestURI().getRawPath()
 				+ (ex.getRequestURI().getRawQuery() == null ? "" : "?" + ex.getRequestURI().getRawQuery());
 		requests.add(new Recorded(ex.getRequestMethod(), pq, ex.getRequestHeaders(), body));
+		if (delayMillis > 0) {
+			try {
+				Thread.sleep(delayMillis);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+		}
 		Canned c = routes.get(ex.getRequestMethod() + " " + pq);
 		if (c == null) {
 			c = routes.get(ex.getRequestMethod() + " " + ex.getRequestURI().getRawPath());

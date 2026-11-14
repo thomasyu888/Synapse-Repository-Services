@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -95,6 +97,37 @@ public class HttpSynapseClientTest {
 		SynapseClientException e = assertThrows(SynapseClientException.class, () -> client.getEntityPermissions("t", "syn9"));
 		assertEquals(403, e.getStatus());
 		assertEquals("no", e.getMessage());
+		// The call as a template: no entity id, no token.
+		assertEquals("GET /entity/{id}/permissions", e.getEndpoint());
+		assertTrue(e.getElapsed() != null && !e.getElapsed().isNegative());
+		assertTrue(e.describe().startsWith("Synapse GET /entity/{id}/permissions answered 403 after "), e.describe());
+		assertTrue(e.describe().endsWith(": no"), e.describe());
+	}
+
+	@Test
+	public void testServerErrorNamesTheCall() {
+		server.on("GET /file/v1/entity/syn100/uploadDestination", 503, "{\"reason\":\"overloaded\"}");
+		SynapseClientException e = assertThrows(SynapseClientException.class,
+				() -> client.getDefaultUploadDestination("user-token", "syn100"));
+		assertTrue(e.isUnavailable());
+		assertFalse(e.isTimeout());
+		assertEquals("GET /file/v1/entity/{id}/uploadDestination", e.getEndpoint());
+		assertFalse(e.describe().contains("user-token"), e.describe());
+	}
+
+	@Test
+	public void testTimeoutNamesTheCallAndTheWait() {
+		server.on("GET /repo/v1/entity/syn9/path", 200, "{\"path\":[]}");
+		server.delayMillis = 1500;
+		HttpSynapseClient slow = new HttpSynapseClient(new JsonHttp(HttpClient.newHttpClient(), Duration.ofMillis(300)),
+				server.url() + "/repo/v1", null, null);
+		SynapseClientException e = assertThrows(SynapseClientException.class, () -> slow.getEntityPath("user-token", "syn9"));
+		assertEquals(0, e.getStatus());
+		assertTrue(e.isUnavailable());
+		assertTrue(e.isTimeout());
+		assertTrue(e.getElapsed().toMillis() >= 300, e.getElapsed().toString());
+		assertTrue(e.describe().matches("Synapse GET /entity/\\{id\\}/path timed out after [0-9.]+s"), e.describe());
+		assertFalse(e.describe().contains("user-token"), e.describe());
 	}
 
 	@Test
@@ -102,6 +135,17 @@ public class HttpSynapseClientTest {
 		HttpSynapseClient down = new HttpSynapseClient(new JsonHttp(), "http://127.0.0.1:1/repo/v1", null, null);
 		SynapseClientException e = assertThrows(SynapseClientException.class, () -> down.getMyUserProfile("t"));
 		assertTrue(e.isUnavailable());
+		assertFalse(e.isTimeout());
+		assertTrue(e.describe().startsWith("Synapse GET /userProfile failed after "), e.describe());
+	}
+
+	@Test
+	public void testDescribeSeconds() {
+		assertEquals("15s", SynapseClientException.seconds(Duration.ofMillis(15_020)));
+		assertEquals("2.1s", SynapseClientException.seconds(Duration.ofMillis(2_090)));
+		assertEquals("0s", SynapseClientException.seconds(Duration.ofMillis(10)));
+		// Without the call's context, as tests and older callers build it.
+		assertEquals("Synapse answered 401: bad", new SynapseClientException(401, "bad", null).describe());
 	}
 
 	@Test
