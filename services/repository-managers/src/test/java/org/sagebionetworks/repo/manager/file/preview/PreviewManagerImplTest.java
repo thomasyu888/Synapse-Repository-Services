@@ -9,8 +9,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.io.File;
@@ -39,6 +41,7 @@ import org.sagebionetworks.repo.model.file.GoogleCloudFileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.project.ExternalGoogleCloudStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.S3StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.repo.util.ResourceTracker;
 import org.sagebionetworks.repo.util.ResourceTracker.ExceedsMaximumResources;
 import org.sagebionetworks.repo.web.TemporarilyUnavailableException;
@@ -438,6 +441,24 @@ public class PreviewManagerImplTest {
 		assertEquals(StorageClass.IntelligentTiering, requestCaptor.getValue().getStorageClass());
 	}
 	
+	@Test
+	public void testGeneratePreviewWithUserSignedStorageLocation() throws Exception {
+		testMetadata.setStorageLocationId(7777L);
+		when(mockPreviewGenerator.supportsContentType(testContentType, "txt")).thenReturn(true);
+		when(mockPreviewGenerator.calculateNeededMemoryBytesForPreview(any(), anyLong())).thenReturn(maxPreviewSize);
+		when(mockStorageLocationDao.get(7777L)).thenReturn(new UserSignedS3StorageLocationSetting()
+				.setBucket("sandbox-user-signed-data").setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1"));
+
+		// Call under test
+		CloudProviderFileHandleInterface pfm = previewManager.generatePreview(testMetadata);
+
+		assertNull(pfm);
+		// Synapse never reads the object, so nothing is downloaded, generated or uploaded
+		verifyNoInteractions(mockS3Client);
+		verifyNoInteractions(mockFileProvider);
+		verify(mockPreviewGenerator, never()).generatePreview(any(), any());
+	}
+
 	@Test
 	public void testExpectedS3PreviewWithBasePath() throws Exception {
 		

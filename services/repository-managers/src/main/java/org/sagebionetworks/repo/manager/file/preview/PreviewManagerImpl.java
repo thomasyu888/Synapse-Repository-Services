@@ -26,6 +26,7 @@ import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.GoogleCloudFileHandle;
 import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.project.StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.repo.util.ResourceTracker;
 import org.sagebionetworks.repo.util.ResourceTracker.ExceedsMaximumResources;
 import org.sagebionetworks.repo.web.NotFoundException;
@@ -198,6 +199,12 @@ public class PreviewManagerImpl implements  PreviewManager {
 		File tempUpload = null;
 		S3ObjectInputStream in = null;
 		OutputStream out = null;
+		StorageLocationSetting storageLocation = storageLocationDao.get(metadata.getStorageLocationId());
+		if (storageLocation instanceof UserSignedS3StorageLocationSetting) {
+			// Synapse holds no credentials to read from a user-signed bucket
+			log.info("Previews are not generated for files in a UserSignedS3StorageLocationSetting. Metadata: " + metadata);
+			return null;
+		}
 		try {
 			// The upload file will hold the newly created preview file.
 			tempUpload = tempFileProvider.createTempFile("PreviewManagerImpl_upload", ".tmp");
@@ -210,8 +217,6 @@ public class PreviewManagerImpl implements  PreviewManager {
 			out.close();
 
 			S3FileHandle previewFileHandle = new S3FileHandle();
-			
-			StorageLocationSetting storageLocation = storageLocationDao.get(metadata.getStorageLocationId());
 			
 			preparePreviewFileHandle(previewFileHandle, storageLocation, metadata, previewMetadata, tempUpload.length());
 			

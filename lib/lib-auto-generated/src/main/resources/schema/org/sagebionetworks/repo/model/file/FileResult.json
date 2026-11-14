@@ -29,8 +29,16 @@
                 {
                     "name": "UNAUTHORIZED",
                     "description": "The user does not have permission to download the file."
+                },
+                {
+                    "name": "USER_SIGNED_STORAGE",
+                    "description": "The file is in a UserSignedS3StorageLocationSetting, which Synapse cannot presign. The client must request credentials from the storage location's identity broker (see failureReason) and sign the request itself. The fileHandle is still returned when request.includeFileHandles=true."
                 }
             ]
+        },
+        "failureReason": {
+            "type": "string",
+            "description": "A human-readable explanation of the failureCode, when there is one to give."
         }
     }
 }

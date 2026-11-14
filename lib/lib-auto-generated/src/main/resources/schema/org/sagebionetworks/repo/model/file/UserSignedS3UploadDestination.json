@@ -1,0 +1,38 @@
+{
+	"description": "This upload destination contains information to start an upload to an S3 bucket that Synapse cannot access. The client gets credentials from the identity broker at brokerUrl, uploads the object itself under keyPrefix (appending {uuid}/{fileName}), then registers it with POST /externalFileHandle/s3. The destination is mapped from a <a href=\"${org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting}\">UserSignedS3StorageLocationSetting</a>.",
+	"implements": [
+		{
+			"$ref": "org.sagebionetworks.repo.model.file.BaseKeyUploadDestination"
+		}
+	],
+	"properties": {
+		"bucket": {
+			"type": "string",
+			"description": "the bucket to use"
+		},
+		"brokerUrl": {
+			"type": "string",
+			"description": "The base URL of the identity broker that issues the credentials for this destination"
+		},
+		"endpointUrl": {
+			"type": "string",
+			"description": "the s3 endpoint url (default: https://s3.amazonaws.com)"
+		},
+		"keyPrefix": {
+			"type": "string",
+			"description": "The key prefix for the calling user in the destination's project: {baseKey/}{projectId}/{userId}/. Clients append {uuid}/{fileName}."
+		},
+		"roleArn": {
+			"type": "string",
+			"description": "Optional ARN of a partner-owned role that the broker assumes for this destination, copied from the storage location"
+		},
+		"externalId": {
+			"type": "string",
+			"description": "Optional external ID the broker passes when it assumes roleArn, copied from the storage location"
+		},
+		"kmsKeyArn": {
+			"type": "string",
+			"description": "Optional ARN of a partner-owned KMS key used to encrypt the objects, instead of the broker's per-project key, copied from the storage location"
+		}
+	}
+}

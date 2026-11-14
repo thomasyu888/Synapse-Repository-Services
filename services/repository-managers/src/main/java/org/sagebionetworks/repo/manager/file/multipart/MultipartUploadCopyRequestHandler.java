@@ -4,6 +4,8 @@ import java.util.Arrays;
 
 import org.apache.commons.lang3.StringUtils;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
+import org.sagebionetworks.repo.manager.file.UserSignedStorageUtils;
+import org.sagebionetworks.repo.model.StorageLocationDAO;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.dbo.file.CompositeMultipartUploadStatus;
@@ -16,9 +18,11 @@ import org.sagebionetworks.repo.model.file.FileHandle;
 import org.sagebionetworks.repo.model.file.FileHandleAssociation;
 import org.sagebionetworks.repo.model.file.MultipartUploadCopyRequest;
 import org.sagebionetworks.repo.model.file.PartUtils;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.project.StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAO;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAOProvider;
 import org.sagebionetworks.upload.multipart.MultipartUtils;
@@ -36,14 +40,18 @@ public class MultipartUploadCopyRequestHandler implements MultipartRequestHandle
 	
 	private FileHandleDao fileHandleDao;
 	
+	private StorageLocationDAO storageLocationDao;
+	
 	@Autowired
 	public MultipartUploadCopyRequestHandler(
 			CloudServiceMultipartUploadDAOProvider cloudServiceDaoProvider, 
 			AuthorizationManager authManager,
-			FileHandleDao fileHandleDao) {
+			FileHandleDao fileHandleDao,
+			StorageLocationDAO storageLocationDao) {
 		this.cloudServiceDaoProvider = cloudServiceDaoProvider;
 		this.authManager = authManager;
 		this.fileHandleDao = fileHandleDao;
+		this.storageLocationDao = storageLocationDao;
 	}
 
 	@Override
@@ -75,6 +83,11 @@ public class MultipartUploadCopyRequestHandler implements MultipartRequestHandle
 		ValidateArgument.required(user, "The user");
 		ValidateArgument.required(request, "The request");
 		ValidateArgument.required(storageLocation, "The storageLocation");
+		if (storageLocation instanceof UserSignedS3StorageLocationSetting) {
+			// Synapse holds no credentials to write to a user-signed bucket
+			throw new IllegalArgumentException(
+					UserSignedStorageUtils.multipartNotSupportedMessage((UserSignedS3StorageLocationSetting) storageLocation));
+		}
 		
 		UploadType uploadType = storageLocation.getUploadType();
 		
@@ -110,6 +123,14 @@ public class MultipartUploadCopyRequestHandler implements MultipartRequestHandle
 		
 		if (!(fileHandle instanceof CloudProviderFileHandleInterface)) {
 			throw new IllegalArgumentException("The source file must be stored in a cloud bucket accessible by Synapse.");
+		}
+		
+		if (fileHandle instanceof S3FileHandle) {
+			// Synapse holds no credentials to read from a user-signed bucket
+			UserSignedStorageUtils.findUserSignedStorageLocation(storageLocationDao, fileHandle.getStorageLocationId())
+				.ifPresent(sourceStorageLocation -> {
+					throw new IllegalArgumentException(UserSignedStorageUtils.multipartNotSupportedMessage(sourceStorageLocation));
+				});
 		}
 		
 		final CloudServiceMultipartUploadDAO cloudDao = cloudServiceDaoProvider.getCloudServiceMultipartUploadDao(uploadType);

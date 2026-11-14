@@ -31,6 +31,7 @@ import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAO;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAOProvider;
 import org.sagebionetworks.upload.multipart.MultipartUploadUtils;
@@ -223,6 +224,26 @@ public class MultipartUploadRequestHandlerTest {
 		verifyNoMoreInteractions(mockCloudDaoProvider);
 		verifyNoMoreInteractions(mockCloudDao);		
 		
+	}
+	
+	@Test
+	public void testInitiateRequestWithUserSignedStorageLocation() {
+		StorageLocationSetting storageLocation = new UserSignedS3StorageLocationSetting()
+				.setBucket("sandbox-user-signed-data")
+				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
+		String requestHash = "hash";
+		
+		String errorMessage = assertThrows(IllegalArgumentException.class, () -> {			
+			// Call under test
+			handler.initiateRequest(mockUser, mockRequest, requestHash, storageLocation);
+		}).getMessage();
+		
+		assertEquals("USER_SIGNED_STORAGE: multipart upload and copy through Synapse are not supported for this storage location;"
+				+ " request credentials from http://127.0.0.1:8190/identity-broker/v1, upload to S3 directly and register the file"
+				+ " with POST /externalFileHandle/s3", errorMessage);
+		
+		verifyNoMoreInteractions(mockCloudDaoProvider);
+		verifyNoMoreInteractions(mockCloudDao);
 	}
 	
 	@Test

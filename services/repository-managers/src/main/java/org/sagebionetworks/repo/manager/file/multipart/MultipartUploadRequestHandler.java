@@ -3,6 +3,7 @@ package org.sagebionetworks.repo.manager.file.multipart;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.sagebionetworks.repo.manager.file.UserSignedStorageUtils;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.dbo.file.CompositeMultipartUploadStatus;
 import org.sagebionetworks.repo.model.dbo.file.CreateMultipartRequest;
@@ -14,6 +15,7 @@ import org.sagebionetworks.repo.model.file.PartUtils;
 import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.project.StorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAO;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAOProvider;
 import org.sagebionetworks.upload.multipart.MultipartUploadUtils;
@@ -58,6 +60,11 @@ public class MultipartUploadRequestHandler implements MultipartRequestHandler<Mu
 		ValidateArgument.required(user, "The user");
 		ValidateArgument.required(request, "The request");
 		ValidateArgument.required(storageLocation, "The storage location");
+		if (storageLocation instanceof UserSignedS3StorageLocationSetting) {
+			// Synapse holds no credentials for a user-signed bucket: clients upload with their own broker credentials
+			throw new IllegalArgumentException(
+					UserSignedStorageUtils.multipartNotSupportedMessage((UserSignedS3StorageLocationSetting) storageLocation));
+		}
 		
 		UploadType uploadType = storageLocation.getUploadType();
 		

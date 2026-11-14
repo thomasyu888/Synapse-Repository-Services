@@ -338,6 +338,35 @@ public class CodeInterpreterFileManagerTest {
 	}
 
 	@Test
+	public void testPushFileHandlesToSessionWithUserSignedStorageFile() {
+		UserInfo user = new UserInfo(false, 101L, AuthorizationConstants.DEFAULT_REALM_ID);
+		String sessionId = "session-1";
+
+		FileHandleAssociation association = new FileHandleAssociation().setFileHandleId("222")
+				.setAssociateObjectType(FileHandleAssociateType.FileEntity).setAssociateObjectId("syn123");
+		PushFileRequest request = new PushFileRequest(association, "data.csv");
+
+		FileResult fileResult = new FileResult().setFileHandleId("222").setFailureCode(FileResultFailureCode.USER_SIGNED_STORAGE)
+				.setFailureReason("USER_SIGNED_STORAGE: request credentials from http://broker/identity-broker/v1");
+
+		when(mockFileHandleManager.getFileHandleAndUrlBatch(eq(user), any(BatchFileRequest.class)))
+				.thenReturn(new BatchFileResult().setRequestedFiles(List.of(fileResult)));
+
+		// call under test
+		List<PushFileResult> results = fileManager.pushFileHandlesToSession(user, List.of(request), sessionId);
+
+		assertEquals(1, results.size());
+		assertTrue(results.get(0).isError());
+		assertTrue(results.get(0).error().contains("user-signed storage"), "Got: " + results.get(0).error());
+		assertEquals(PushFailureCode.NOT_S3, results.get(0).failureCode());
+
+		// Synapse cannot read user-signed storage, so nothing touches S3 or the session.
+		verifyNoInteractions(mockS3Client);
+		verifyNoInteractions(mockS3Presigner);
+		verifyNoInteractions(mockCodeInterpreterClient);
+	}
+
+	@Test
 	public void testPushFileHandlesToSessionWithUnauthorizedFile() {
 		UserInfo user = new UserInfo(false, 101L, AuthorizationConstants.DEFAULT_REALM_ID);
 		String sessionId = "session-1";

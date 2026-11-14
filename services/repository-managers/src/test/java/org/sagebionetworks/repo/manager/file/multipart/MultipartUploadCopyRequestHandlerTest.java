@@ -20,6 +20,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.sagebionetworks.repo.manager.AuthorizationManager;
 import org.sagebionetworks.repo.manager.file.FileHandleAssociationAuthorizationStatus;
+import org.sagebionetworks.repo.model.StorageLocationDAO;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.AuthorizationStatus;
@@ -39,6 +40,7 @@ import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.file.UploadType;
 import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.project.BucketOwnerStorageLocationSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAO;
 import org.sagebionetworks.upload.multipart.CloudServiceMultipartUploadDAOProvider;
 import org.sagebionetworks.upload.multipart.PresignedUrl;
@@ -57,6 +59,9 @@ public class MultipartUploadCopyRequestHandlerTest {
 	
 	@Mock
 	private FileHandleDao mockFileHandleDao;
+	
+	@Mock
+	private StorageLocationDAO mockStorageLocationDao;
 
 	@InjectMocks
 	private MultipartUploadCopyRequestHandler handler;
@@ -287,6 +292,62 @@ public class MultipartUploadCopyRequestHandlerTest {
 		verify(mockCloudDaoProvider).getCloudServiceMultipartUploadDao(uploadType);
 		verify(mockCloudDao).getObjectEtag(sourceFileHandle.getBucketName(), sourceFileHandle.getKey());
 		verify(mockCloudDao).initiateMultipartUploadCopy(result.getBucket(), result.getKey(), mockRequest, sourceFileHandle);		
+	}
+	
+	@Test
+	public void testInitiateRequestWithUserSignedDestination() {
+		String requestHash = "hash";
+		UserSignedS3StorageLocationSetting destination = new UserSignedS3StorageLocationSetting()
+				.setBucket("sandbox-user-signed-data")
+				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
+		
+		String errorMessage = assertThrows(IllegalArgumentException.class, () -> {			
+			// Call under test
+			handler.initiateRequest(mockUser, mockRequest, requestHash, destination);
+		}).getMessage();
+		
+		assertEquals("USER_SIGNED_STORAGE: multipart upload and copy through Synapse are not supported for this storage location;"
+				+ " request credentials from http://127.0.0.1:8190/identity-broker/v1, upload to S3 directly and register the file"
+				+ " with POST /externalFileHandle/s3", errorMessage);
+		
+		verifyNoMoreInteractions(mockAuthManager);
+		verifyNoMoreInteractions(mockFileHandleDao);
+		verifyNoMoreInteractions(mockCloudDaoProvider);
+		verifyNoMoreInteractions(mockCloudDao);
+	}
+	
+	@Test
+	public void testInitiateRequestWithUserSignedSource() {
+		Long storageLocationId = 456L;
+		Long sourceStorageLocationId = 7777L;
+		Long userId = 123456L;
+		String requestHash = "hash";
+		sourceFileHandle.setStorageLocationId(sourceStorageLocationId);
+		UserSignedS3StorageLocationSetting source = new UserSignedS3StorageLocationSetting()
+				.setBucket("sandbox-user-signed-data")
+				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
+		
+		when(mockRequest.getSourceFileHandleAssociation()).thenReturn(fileHandleAssociation);
+		when(mockUser.getId()).thenReturn(userId);
+		when(mockStorageLocation.getStorageLocationId()).thenReturn(storageLocationId);
+		when(mockStorageLocation.getCreatedBy()).thenReturn(userId);
+		when(mockStorageLocation.getUploadType()).thenReturn(UploadType.S3);
+		when(mockAuthManager.canDownLoadFile(any(), any())).thenReturn(Collections.singletonList(new FileHandleAssociationAuthorizationStatus(fileHandleAssociation, AuthorizationStatus.authorized())));
+		when(mockFileHandleDao.get(any())).thenReturn(sourceFileHandle);
+		when(mockStorageLocationDao.get(sourceStorageLocationId)).thenReturn(source);
+		
+		String errorMessage = assertThrows(IllegalArgumentException.class, () -> {			
+			// Call under test
+			handler.initiateRequest(mockUser, mockRequest, requestHash, mockStorageLocation);
+		}).getMessage();
+		
+		assertEquals("USER_SIGNED_STORAGE: multipart upload and copy through Synapse are not supported for this storage location;"
+				+ " request credentials from http://127.0.0.1:8190/identity-broker/v1, upload to S3 directly and register the file"
+				+ " with POST /externalFileHandle/s3", errorMessage);
+		
+		verify(mockStorageLocationDao).get(sourceStorageLocationId);
+		verifyNoMoreInteractions(mockCloudDaoProvider);
+		verifyNoMoreInteractions(mockCloudDao);
 	}
 	
 	@Test

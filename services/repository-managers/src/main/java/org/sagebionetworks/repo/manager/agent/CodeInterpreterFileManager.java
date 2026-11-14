@@ -263,6 +263,7 @@ public class CodeInterpreterFileManager {
 			String reason = switch (fileResult.getFailureCode()) {
 				case UNAUTHORIZED -> "You do not have permission to download this file.";
 				case NOT_FOUND -> "The file could not be found.";
+				case USER_SIGNED_STORAGE -> "The file is in user-signed storage, which Synapse cannot read.";
 			};
 			return metadata.setCanDownload(false).setCanAddToSession(false).setReason(reason);
 		}
@@ -308,6 +309,7 @@ public class CodeInterpreterFileManager {
 			return switch (fileResult.getFailureCode()) {
 				case UNAUTHORIZED -> PushFailureCode.UNAUTHORIZED;
 				case NOT_FOUND -> PushFailureCode.NOT_FOUND;
+				case USER_SIGNED_STORAGE -> PushFailureCode.NOT_S3;
 			};
 		}
 		if (metadata.getIsSupportedType() == null) {

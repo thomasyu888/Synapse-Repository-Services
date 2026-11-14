@@ -95,6 +95,8 @@ import org.sagebionetworks.repo.model.file.StsUploadDestination;
 import org.sagebionetworks.repo.model.file.UploadDestination;
 import org.sagebionetworks.repo.model.file.UploadDestinationLocation;
 import org.sagebionetworks.repo.model.file.UploadType;
+import org.sagebionetworks.repo.model.file.UserSignedS3UploadDestination;
+import org.sagebionetworks.repo.model.jdo.KeyFactory;
 import org.sagebionetworks.repo.model.jdo.NameValidation;
 import org.sagebionetworks.repo.model.limits.ProjectStorageLocationUsage;
 import org.sagebionetworks.repo.model.message.TransactionalMessenger;
@@ -109,6 +111,7 @@ import org.sagebionetworks.repo.model.project.S3StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.StorageLocationSetting;
 import org.sagebionetworks.repo.model.project.StsStorageLocationSetting;
 import org.sagebionetworks.repo.model.project.UploadDestinationListSetting;
+import org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting;
 import org.sagebionetworks.repo.transactions.WriteTransaction;
 import org.sagebionetworks.repo.web.NotFoundException;
 import org.sagebionetworks.upload.multipart.MultipartUtils;
@@ -220,6 +223,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 	@Autowired
 	private ProjectStorageLimitsManager storageLimitsManager;
+
+	@Autowired
+	private UserSignedS3ObjectAttributesClient userSignedS3Client;
 	
 	/**
 	 * Used by spring
@@ -287,7 +293,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 				S3FileHandle s3Handle = (S3FileHandle) handle;
 				// at this point, we need to note that multiple S3FileHandles can point to the same bucket/key. We need
 				// to check if this is the last S3FileHandle to point to this S3 object
-				if (fileHandleDao.getNumberOfReferencesToFile(FileHandleMetadataType.S3, s3Handle.getBucketName(), s3Handle.getKey()) <= 1) {
+				if (fileHandleDao.getNumberOfReferencesToFile(FileHandleMetadataType.S3, s3Handle.getBucketName(), s3Handle.getKey()) <= 1
+						// Synapse has no delete access to a user-signed bucket: the object stays with its owner
+						&& !isUserSignedStorage(s3Handle)) {
 					// Delete the file from S3
 					s3Client.deleteObject(s3Handle.getBucketName(), s3Handle.getKey());
 				}
@@ -365,6 +373,18 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	 * @return
 	 */
 	String getURLForFileHandle(UserInfo userInfo, FileHandle handle) {
+		Optional<UserSignedS3StorageLocationSetting> userSignedStorage = findUserSignedStorage(handle);
+		if (userSignedStorage.isPresent()) {
+			// Synapse cannot presign in a user-signed bucket: the client signs its own GET with broker credentials
+			throw new IllegalArgumentException(UserSignedStorageUtils.credentialsRequiredMessage(userSignedStorage.get()));
+		}
+		return getURLForPresignableFileHandle(userInfo, handle);
+	}
+
+	/**
+	 * @param handle A file handle that is not in a {@link UserSignedS3StorageLocationSetting}
+	 */
+	private String getURLForPresignableFileHandle(UserInfo userInfo, FileHandle handle) {
 		// If the user tries to access a file handle that is not available we send a metric to cloud watch where an alarm will be triggered
 		if (!FileHandleStatus.AVAILABLE.equals(handle.getStatus())) {
 			unavailableFileHandleAccessed(userInfo, handle);
@@ -393,6 +413,17 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		}
 	}
 	
+	private boolean isUserSignedStorage(S3FileHandle handle) {
+		return findUserSignedStorage(handle).isPresent();
+	}
+
+	private Optional<UserSignedS3StorageLocationSetting> findUserSignedStorage(FileHandle handle) {
+		if (!(handle instanceof S3FileHandle)) {
+			return Optional.empty();
+		}
+		return UserSignedStorageUtils.findUserSignedStorageLocation(storageLocationDAO, handle.getStorageLocationId());
+	}
+
 	private void unavailableFileHandleAccessed(UserInfo userInfo, FileHandle handle) {
 		
 		log.warn(String.format("An unavailable file handle was accessed by user %s: %s", userInfo.getId(), handle));
@@ -805,7 +836,7 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		List<EntityHeader> parentPath = nodeManager.getNodePathAsAdmin(parentId);
 		
 		return uploadDestinationLocations.stream()
-			.map(destination -> getUploadDestination(parentPath, destination.getStorageLocationId()))
+			.map(destination -> getUploadDestination(userInfo, parentPath, destination.getStorageLocationId()))
 			.collect(Collectors.toList());
 	}
 
@@ -831,10 +862,10 @@ public class FileHandleManagerImpl implements FileHandleManager {
 	public UploadDestination getUploadDestination(UserInfo userInfo, String parentId, Long storageLocationId) throws DatastoreException, NotFoundException {
 		List<EntityHeader> parentPath = nodeManager.getNodePath(userInfo, parentId);
 		
-		return getUploadDestination(parentPath, storageLocationId);
+		return getUploadDestination(userInfo, parentPath, storageLocationId);
 	}
 
-	UploadDestination getUploadDestination(List<EntityHeader> parentPath, Long storageLocationId) {
+	UploadDestination getUploadDestination(UserInfo userInfo, List<EntityHeader> parentPath, Long storageLocationId) {
 		ValidateArgument.required(storageLocationId, "storageLocationId");
 		
 		UploadDestination uploadDestination;
@@ -867,6 +898,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 				extObjUploadDestination.setEndpointUrl(extObjStorageLocation.getEndpointUrl());
 				extObjUploadDestination.setBucket(extObjStorageLocation.getBucket());
 				uploadDestination = extObjUploadDestination;
+			} else if (storageLocationSetting instanceof UserSignedS3StorageLocationSetting) {
+				uploadDestination = createUserSignedS3UploadDestination((UserSignedS3StorageLocationSetting) storageLocationSetting,
+						userInfo, parentPath);
 			} else {
 				throw new IllegalArgumentException("Cannot handle upload destination location setting of type: "
 						+ storageLocationSetting.getClass().getName());
@@ -889,6 +923,20 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		return includeProjectStorageLocationUsage(uploadDestination, parentPath);
 	}
 	
+	private static UserSignedS3UploadDestination createUserSignedS3UploadDestination(UserSignedS3StorageLocationSetting storageLocation,
+			UserInfo userInfo, List<EntityHeader> parentPath) {
+		ValidateArgument.required(userInfo, "userInfo");
+		Long projectId = KeyFactory.stringToKey(NodeUtils.getProjectIdFromEntityPath(parentPath));
+		return new UserSignedS3UploadDestination()
+				.setBucket(storageLocation.getBucket())
+				.setBrokerUrl(storageLocation.getBrokerUrl())
+				.setEndpointUrl(storageLocation.getEndpointUrl())
+				.setKeyPrefix(UserSignedStorageUtils.getKeyPrefix(storageLocation, projectId, userInfo.getId()))
+				.setRoleArn(storageLocation.getRoleArn())
+				.setExternalId(storageLocation.getExternalId())
+				.setKmsKeyArn(storageLocation.getKmsKeyArn());
+	}
+
 	UploadDestination includeProjectStorageLocationUsage(UploadDestination uploadDestination, List<EntityHeader> parentPath) {
 		String projectId = NodeUtils.getProjectIdFromEntityPath(parentPath);
 		
@@ -1102,6 +1150,9 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 		// Lookup the storage location
 		StorageLocationSetting sls = storageLocationDAO.get(fileHandle.getStorageLocationId());
+		if (sls instanceof UserSignedS3StorageLocationSetting) {
+			return createUserSignedS3FileHandle(userInfo, fileHandle, (UserSignedS3StorageLocationSetting) sls);
+		}
 		ExternalS3StorageLocationSetting esls = null;
 		if(!(sls instanceof ExternalS3StorageLocationSetting)){
 			throw new IllegalArgumentException("StorageLocationSetting.id="+fileHandle.getStorageLocationId()+" was not of the expected type: "+ExternalS3StorageLocationSetting.class.getName());
@@ -1145,6 +1196,45 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		fileHandle.setEtag(UUID.randomUUID().toString());
 		fileHandle.setId(idGenerator.generateNewId(IdType.FILE_IDS).toString());
 		// Save the file metadata to the DB.
+		return (S3FileHandle) fileHandleDao.createFile(fileHandle);
+	}
+
+	/**
+	 * Registers an object that the user uploaded with their own broker credentials. Any user may register objects
+	 * under their own prefix: the broker only lets a user write under {baseKey/}{projectId}/{userId}/, and Synapse can
+	 * only check the object with GetObjectAttributes.
+	 */
+	S3FileHandle createUserSignedS3FileHandle(UserInfo userInfo, S3FileHandle fileHandle, UserSignedS3StorageLocationSetting storageLocation) {
+		if (!fileHandle.getBucketName().equals(storageLocation.getBucket())) {
+			throw new IllegalArgumentException("The bucket for UserSignedS3StorageLocationSetting.id=" + fileHandle.getStorageLocationId()
+					+ " does not match the provided bucket: " + fileHandle.getBucketName());
+		}
+		if (!UserSignedStorageUtils.isKeyOfUser(storageLocation, fileHandle.getKey(), userInfo.getId())) {
+			throw new IllegalArgumentException("The key for UserSignedS3StorageLocationSetting.id=" + fileHandle.getStorageLocationId()
+					+ " must start with " + UserSignedStorageUtils.getBasePrefix(storageLocation) + "{projectId}/" + userInfo.getId()
+					+ "/ but was: " + fileHandle.getKey());
+		}
+		Long objectSize;
+		try {
+			objectSize = userSignedS3Client.getObjectSize(fileHandle.getBucketName(), fileHandle.getKey());
+		} catch (Exception e) {
+			throw new IllegalArgumentException("Unable to access the file at bucket: " + fileHandle.getBucketName() + " key: "
+					+ fileHandle.getKey() + ".", e);
+		}
+		if (objectSize == null) {
+			throw new IllegalArgumentException("Unable to get the size of the file at bucket: " + fileHandle.getBucketName() + " key: "
+					+ fileHandle.getKey() + ".");
+		}
+		if (fileHandle.getContentSize() != null && !fileHandle.getContentSize().equals(objectSize)) {
+			throw new IllegalArgumentException("The contentSize " + fileHandle.getContentSize()
+					+ " does not match the size of the file at bucket: " + fileHandle.getBucketName() + " key: " + fileHandle.getKey()
+					+ " (" + objectSize + " bytes).");
+		}
+		fileHandle.setContentSize(objectSize);
+		fileHandle.setCreatedBy(getUserId(userInfo));
+		fileHandle.setCreatedOn(new Date());
+		fileHandle.setEtag(UUID.randomUUID().toString());
+		fileHandle.setId(idGenerator.generateNewId(IdType.FILE_IDS).toString());
 		return (S3FileHandle) fileHandleDao.createFile(fileHandle);
 	}
 
@@ -1387,8 +1477,14 @@ public class FileHandleManagerImpl implements FileHandleManager {
 						if(request.getIncludeFileHandles()){
 							fr.setFileHandle(handle);
 						}
-						if(request.getIncludePreSignedURLs()) {
-							String url = getURLForFileHandle(userInfo, handle);
+						Optional<UserSignedS3StorageLocationSetting> userSignedStorage = request.getIncludePreSignedURLs()
+								? findUserSignedStorage(handle) : Optional.empty();
+						if (userSignedStorage.isPresent()) {
+							// No URL and no download event: the client downloads with its own broker credentials
+							fr.setFailureCode(FileResultFailureCode.USER_SIGNED_STORAGE);
+							fr.setFailureReason(UserSignedStorageUtils.credentialsRequiredMessage(userSignedStorage.get()));
+						} else if(request.getIncludePreSignedURLs()) {
+							String url = getURLForPresignableFileHandle(userInfo, handle);
 							
 							fr.setPreSignedURL(url);
 							FileHandleAssociation association = idToFileHandleAssociation.get(fr.getFileHandleId());
