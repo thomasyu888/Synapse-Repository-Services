@@ -8,7 +8,11 @@
 	"properties": {
 		"bucket": {
 			"type": "string",
-			"description": "the bucket to use"
+			"description": "the bucket to use: the project's own bucket when the storage location has a bucketNamePattern"
+		},
+		"bucketNamePattern": {
+			"type": "string",
+			"description": "Copied from the storage location when each project has a bucket of its own, e.g. synapse-prod-project-{projectId}"
 		},
 		"brokerUrl": {
 			"type": "string",
@@ -20,7 +24,7 @@
 		},
 		"keyPrefix": {
 			"type": "string",
-			"description": "The key prefix for the calling user in the destination's project: {baseKey/}{projectId}/{userId}/. Clients append {uuid}/{fileName}."
+			"description": "The key prefix for the calling user in the destination's project: {userId}/ in the project's own bucket, else {baseKey/}{projectId}/{userId}/. Clients append {uuid}/{fileName}."
 		},
 		"roleArn": {
 			"type": "string",

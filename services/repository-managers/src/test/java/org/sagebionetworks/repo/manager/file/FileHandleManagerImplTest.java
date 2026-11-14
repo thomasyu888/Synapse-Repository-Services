@@ -406,7 +406,7 @@ public class FileHandleManagerImplTest {
 		userSignedStorageLocationSetting = new UserSignedS3StorageLocationSetting();
 		userSignedStorageLocationSetting.setBanner(BANNER);
 		userSignedStorageLocationSetting.setStorageLocationId(userSignedStorageLocationId);
-		userSignedStorageLocationSetting.setBucket("sandbox-user-signed-data");
+		userSignedStorageLocationSetting.setBucket("partner-data");
 		userSignedStorageLocationSetting.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
 		userSignedStorageLocationSetting.setEndpointUrl("http://localhost.localstack.cloud:4566");
 		// Created by someone else: any user may register files under their own prefix
@@ -414,7 +414,7 @@ public class FileHandleManagerImplTest {
 		userSignedStorageLocationSetting.setUploadType(UploadType.S3);
 
 		userSignedFileHandle = new S3FileHandle();
-		userSignedFileHandle.setBucketName("sandbox-user-signed-data");
+		userSignedFileHandle.setBucketName("partner-data");
 		userSignedFileHandle.setKey("123/" + mockUser.getId() + "/" + UUID.randomUUID() + "/data.csv");
 		userSignedFileHandle.setStorageLocationId(userSignedStorageLocationId);
 		userSignedFileHandle.setContentMd5(md5);
@@ -3283,7 +3283,7 @@ public class FileHandleManagerImplTest {
 		UploadDestination result = manager.getUploadDestination(mockUser, PARENT_ENTITY_ID, userSignedStorageLocationId);
 
 		UserSignedS3UploadDestination expected = new UserSignedS3UploadDestination()
-				.setBucket("sandbox-user-signed-data")
+				.setBucket("partner-data")
 				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1")
 				.setEndpointUrl("http://localhost.localstack.cloud:4566")
 				.setKeyPrefix("123/" + mockUser.getId() + "/")
@@ -3311,7 +3311,7 @@ public class FileHandleManagerImplTest {
 		UploadDestination result = manager.getUploadDestination(mockUser, PARENT_ENTITY_ID, userSignedStorageLocationId);
 
 		UserSignedS3UploadDestination expected = new UserSignedS3UploadDestination()
-				.setBucket("sandbox-user-signed-data")
+				.setBucket("partner-data")
 				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1")
 				.setEndpointUrl("http://localhost.localstack.cloud:4566")
 				.setKeyPrefix("123/" + mockUser.getId() + "/")
@@ -3338,7 +3338,7 @@ public class FileHandleManagerImplTest {
 		UploadDestination result = manager.getUploadDestination(mockUser, "syn789", userSignedStorageLocationId);
 
 		UserSignedS3UploadDestination expected = new UserSignedS3UploadDestination()
-				.setBucket("sandbox-user-signed-data")
+				.setBucket("partner-data")
 				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1")
 				.setEndpointUrl("http://localhost.localstack.cloud:4566")
 				.setKeyPrefix(BASE_KEY + "/456/" + mockUser.getId() + "/")
@@ -3365,7 +3365,7 @@ public class FileHandleManagerImplTest {
 		assertNotNull(result.getEtag());
 		assertEquals(fileSize, result.getContentSize());
 		assertEquals(md5, result.getContentMd5());
-		assertEquals("sandbox-user-signed-data", result.getBucketName());
+		assertEquals("partner-data", result.getBucketName());
 		assertEquals(userSignedStorageLocationId, result.getStorageLocationId());
 		verify(mockFileHandleDao).createFile(userSignedFileHandle);
 		// GetObjectAttributes is the only S3 call: no GetObject, HeadObject or presigning with Synapse's credentials
@@ -3413,7 +3413,7 @@ public class FileHandleManagerImplTest {
 			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
 		}).getMessage();
 
-		assertEquals("The contentSize 104 does not match the size of the file at bucket: sandbox-user-signed-data key: "
+		assertEquals("The contentSize 104 does not match the size of the file at bucket: partner-data key: "
 				+ userSignedFileHandle.getKey() + " (103 bytes).", message);
 		verify(mockFileHandleDao, never()).createFile(any());
 	}
@@ -3501,7 +3501,7 @@ public class FileHandleManagerImplTest {
 			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
 		});
 
-		assertEquals("Unable to access the file at bucket: sandbox-user-signed-data key: " + userSignedFileHandle.getKey() + ".", ex.getMessage());
+		assertEquals("Unable to access the file at bucket: partner-data key: " + userSignedFileHandle.getKey() + ".", ex.getMessage());
 		assertSame(noSuchKey, ex.getCause());
 		verify(mockFileHandleDao, never()).createFile(any());
 	}
@@ -3516,8 +3516,124 @@ public class FileHandleManagerImplTest {
 			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
 		}).getMessage();
 
-		assertEquals("Unable to get the size of the file at bucket: sandbox-user-signed-data key: " + userSignedFileHandle.getKey() + ".", message);
+		assertEquals("Unable to get the size of the file at bucket: partner-data key: " + userSignedFileHandle.getKey() + ".", message);
 		verify(mockFileHandleDao, never()).createFile(any());
+	}
+
+	/** One bucket per project: the broker creates sandbox-project-{projectId}, and objects are under {userId}/ in it. */
+	private UserSignedS3StorageLocationSetting useProjectBuckets() {
+		userSignedStorageLocationSetting.setBucket(null);
+		userSignedStorageLocationSetting.setBucketNamePattern("sandbox-project-{projectId}");
+		userSignedFileHandle.setBucketName("sandbox-project-123");
+		userSignedFileHandle.setKey(mockUser.getId() + "/" + UUID.randomUUID() + "/data.csv");
+		return userSignedStorageLocationSetting;
+	}
+
+	@Test
+	public void testGetUploadDestinationWithUserSignedS3ProjectBuckets() {
+		useProjectBuckets();
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+		when(mockNodeManager.getNodePath(mockUser, PARENT_ENTITY_ID)).thenReturn(PARENT_ENTITY_PATH);
+		doAnswer(returnsFirstArg()).when(manager).includeProjectStorageLocationUsage(any(), eq(PARENT_ENTITY_PATH));
+
+		// call under test
+		UploadDestination result = manager.getUploadDestination(mockUser, PARENT_ENTITY_ID, userSignedStorageLocationId);
+
+		// The project's own bucket, and the caller's folder in it
+		UserSignedS3UploadDestination expected = new UserSignedS3UploadDestination()
+				.setBucket("sandbox-project-123")
+				.setBucketNamePattern("sandbox-project-{projectId}")
+				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1")
+				.setEndpointUrl("http://localhost.localstack.cloud:4566")
+				.setKeyPrefix(mockUser.getId() + "/")
+				.setStorageLocationId(userSignedStorageLocationId)
+				.setUploadType(UploadType.S3)
+				.setBanner(BANNER);
+		assertEquals(expected, result);
+	}
+
+	@Test
+	public void testGetUploadDestinationWithUserSignedS3ProjectBucketsInFolder() {
+		useProjectBuckets();
+		List<EntityHeader> folderPath = List.of(new EntityHeader().setId("syn1").setType(Folder.class.getName()),
+				new EntityHeader().setId("syn456").setType(Project.class.getName()),
+				new EntityHeader().setId("syn789").setType(Folder.class.getName()));
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+		when(mockNodeManager.getNodePath(mockUser, "syn789")).thenReturn(folderPath);
+		doAnswer(returnsFirstArg()).when(manager).includeProjectStorageLocationUsage(any(), eq(folderPath));
+
+		// call under test
+		UserSignedS3UploadDestination result = (UserSignedS3UploadDestination) manager.getUploadDestination(mockUser, "syn789",
+				userSignedStorageLocationId);
+
+		assertEquals("sandbox-project-456", result.getBucket());
+		assertEquals(mockUser.getId() + "/", result.getKeyPrefix());
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithUserSignedS3ProjectBucket() {
+		useProjectBuckets();
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+		when(mockUserSignedS3Client.getObjectSize("sandbox-project-123", userSignedFileHandle.getKey())).thenReturn(fileSize);
+		when(mockIdGenerator.generateNewId(IdType.FILE_IDS)).thenReturn(4444L);
+		when(mockFileHandleDao.createFile(any())).then(returnsFirstArg());
+
+		// call under test
+		S3FileHandle result = manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
+
+		assertEquals("4444", result.getId());
+		assertEquals("sandbox-project-123", result.getBucketName());
+		assertEquals(mockUser.getId().toString(), result.getCreatedBy());
+		assertEquals(fileSize, result.getContentSize());
+		verifyNoInteractions(mockS3Client);
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithUserSignedS3ProjectBucketsAndOtherBucket() {
+		useProjectBuckets();
+		userSignedFileHandle.setBucketName("devdata.sagebase.org");
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
+		}).getMessage();
+
+		assertEquals("The bucket for UserSignedS3StorageLocationSetting.id=7777 must be a project's bucket"
+				+ " sandbox-project-{projectId} but was: devdata.sagebase.org", message);
+		verifyNoInteractions(mockUserSignedS3Client);
+		verify(mockFileHandleDao, never()).createFile(any());
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithUserSignedS3ProjectBucketAndKeyOfOtherUser() {
+		useProjectBuckets();
+		userSignedFileHandle.setKey("555/uuid/data.csv");
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
+		}).getMessage();
+
+		assertEquals("The key for UserSignedS3StorageLocationSetting.id=7777 must start with 987/ but was: 555/uuid/data.csv", message);
+		verifyNoInteractions(mockUserSignedS3Client);
+		verify(mockFileHandleDao, never()).createFile(any());
+	}
+
+	@Test
+	public void testCreateExternalS3FileHandleWithUserSignedS3ProjectBucketAndProjectInKey() {
+		useProjectBuckets();
+		// The shared-bucket layout: in a project's own bucket the key starts with the user
+		userSignedFileHandle.setKey("123/" + mockUser.getId() + "/uuid/data.csv");
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createExternalS3FileHandle(mockUser, userSignedFileHandle);
+		});
+
+		verifyNoInteractions(mockUserSignedS3Client);
 	}
 
 	@Test

@@ -24,12 +24,19 @@ public class UserSignedStorageUtilsTest {
 	@Mock
 	private StorageLocationDAO mockStorageLocationDao;
 
+	/** One bucket for every project, such as a partner's. */
 	private UserSignedS3StorageLocationSetting storageLocation;
+
+	/** One bucket per project. */
+	private UserSignedS3StorageLocationSetting projectBuckets;
 
 	@BeforeEach
 	public void before() {
 		storageLocation = new UserSignedS3StorageLocationSetting()
-				.setBucket("sandbox-user-signed-data")
+				.setBucket("partner-data")
+				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
+		projectBuckets = new UserSignedS3StorageLocationSetting()
+				.setBucketNamePattern("sandbox-project-{projectId}")
 				.setBrokerUrl("http://127.0.0.1:8190/identity-broker/v1");
 	}
 
@@ -99,6 +106,76 @@ public class UserSignedStorageUtilsTest {
 		assertFalse(UserSignedStorageUtils.isKeyOfUser(storageLocation, "syn123/987/uuid/data.csv", 987L));
 		assertFalse(UserSignedStorageUtils.isKeyOfUser(storageLocation, "/123/987/uuid/data.csv", 987L));
 		assertFalse(UserSignedStorageUtils.isKeyOfUser(storageLocation, null, 987L));
+	}
+
+	@Test
+	public void testGetBucket() {
+		// call under test
+		assertEquals("partner-data", UserSignedStorageUtils.getBucket(storageLocation, 123L));
+		assertEquals("sandbox-project-123", UserSignedStorageUtils.getBucket(projectBuckets, 123L));
+		assertFalse(UserSignedStorageUtils.hasProjectBuckets(storageLocation));
+		assertTrue(UserSignedStorageUtils.hasProjectBuckets(projectBuckets));
+	}
+
+	@Test
+	public void testGetKeyPrefixWithProjectBuckets() {
+		// call under test: the project is the bucket
+		assertEquals("987/", UserSignedStorageUtils.getKeyPrefix(projectBuckets, 123L, 987L));
+		assertEquals("", UserSignedStorageUtils.getProjectPrefix(projectBuckets, 123L));
+		assertEquals("987/", UserSignedStorageUtils.describeKeyPrefix(projectBuckets, 987L));
+		assertEquals("{projectId}/987/", UserSignedStorageUtils.describeKeyPrefix(storageLocation, 987L));
+	}
+
+	@Test
+	public void testIsBucketOf() {
+		// call under test
+		assertTrue(UserSignedStorageUtils.isBucketOf(storageLocation, "partner-data"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(storageLocation, "sandbox-project-123"));
+		assertTrue(UserSignedStorageUtils.isBucketOf(projectBuckets, "sandbox-project-123"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, "sandbox-project-"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, "sandbox-project-0123"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, "sandbox-project-123x"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, "xsandbox-project-123"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, "partner-data"));
+		assertFalse(UserSignedStorageUtils.isBucketOf(projectBuckets, null));
+	}
+
+	@Test
+	public void testGetProjectIdOfBucket() {
+		// call under test
+		assertEquals(Optional.of(123L), UserSignedStorageUtils.getProjectIdOfBucket("sandbox-project-{projectId}", "sandbox-project-123"));
+		assertEquals(Optional.of(5L), UserSignedStorageUtils.getProjectIdOfBucket("p{projectId}.data", "p5.data"));
+		// the literal parts are matched literally, not as a pattern
+		assertEquals(Optional.empty(), UserSignedStorageUtils.getProjectIdOfBucket("p{projectId}.data", "p5xdata"));
+		assertEquals(Optional.empty(), UserSignedStorageUtils.getProjectIdOfBucket("sandbox-project-{projectId}",
+				"sandbox-project-99999999999999999999"));
+	}
+
+	@Test
+	public void testIsKeyOfUserWithProjectBuckets() {
+		// call under test
+		assertTrue(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "987/uuid/data.csv", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "987/", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "9876/uuid/data.csv", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "555/uuid/data.csv", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "123/987/uuid/data.csv", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, "/987/uuid/data.csv", 987L));
+		assertFalse(UserSignedStorageUtils.isKeyOfUser(projectBuckets, null, 987L));
+	}
+
+	@Test
+	public void testIsValidBucketNamePattern() {
+		// call under test
+		assertTrue(UserSignedStorageUtils.isValidBucketNamePattern("sandbox-project-{projectId}"));
+		assertTrue(UserSignedStorageUtils.isValidBucketNamePattern("synapse-prod-project-{projectId}"));
+		assertTrue(UserSignedStorageUtils.isValidBucketNamePattern("{projectId}.projects.example.org"));
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("sandbox-project"));
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("p-{projectId}-{projectId}"));
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("Sandbox-{projectId}"));
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("{projectId}-"));
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("192.168.0.{projectId}"));
+		// too long for the longest project id
+		assertFalse(UserSignedStorageUtils.isValidBucketNamePattern("a-very-long-project-bucket-name-prefix-for-synapse-{projectId}"));
 	}
 
 	@Test

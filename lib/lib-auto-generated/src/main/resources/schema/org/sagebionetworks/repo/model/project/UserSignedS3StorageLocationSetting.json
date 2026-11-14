@@ -1,5 +1,5 @@
 {
-	"description": "A storage location in an S3 bucket that Synapse cannot read or write. Users sign their own S3 requests with short-lived credentials from an identity broker (brokerUrl); Synapse never presigns, uploads or downloads these files. Objects are stored under {baseKey/}{projectId}/{userId}/.",
+	"description": "A storage location in S3 buckets that Synapse cannot read or write. Users sign their own S3 requests with short-lived credentials from an identity broker (brokerUrl); Synapse never presigns, uploads or downloads these files. Either each project has a bucket of its own (bucketNamePattern), which the broker creates on first use, and objects are stored under {userId}/ in it; or one bucket (bucket), such as a partner's, holds every project, and objects are stored under {baseKey/}{projectId}/{userId}/. Exactly one of bucket and bucketNamePattern is set.",
 	"implements": [
 		{
 			"$ref": "org.sagebionetworks.repo.model.project.BaseKeyStorageLocationSetting"
@@ -8,8 +8,11 @@
 	"properties": {
 		"bucket": {
 			"type": "string",
-			"description": "The bucket name",
-			"required": true
+			"description": "The one bucket of this storage location, such as a partner's, which holds every project's objects under {baseKey/}{projectId}/{userId}/. Not with bucketNamePattern."
+		},
+		"bucketNamePattern": {
+			"type": "string",
+			"description": "One bucket per project: the bucket name with {projectId} where the project's numeric id goes, e.g. synapse-prod-project-{projectId}. Objects are stored under {userId}/ in the project's bucket. Not with bucket, baseKey, roleArn, externalId or kmsKeyArn: the identity broker creates each project's bucket and key."
 		},
 		"brokerUrl": {
 			"type": "string",

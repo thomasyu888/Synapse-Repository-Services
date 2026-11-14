@@ -928,7 +928,8 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		ValidateArgument.required(userInfo, "userInfo");
 		Long projectId = KeyFactory.stringToKey(NodeUtils.getProjectIdFromEntityPath(parentPath));
 		return new UserSignedS3UploadDestination()
-				.setBucket(storageLocation.getBucket())
+				.setBucket(UserSignedStorageUtils.getBucket(storageLocation, projectId))
+				.setBucketNamePattern(storageLocation.getBucketNamePattern())
 				.setBrokerUrl(storageLocation.getBrokerUrl())
 				.setEndpointUrl(storageLocation.getEndpointUrl())
 				.setKeyPrefix(UserSignedStorageUtils.getKeyPrefix(storageLocation, projectId, userInfo.getId()))
@@ -1201,18 +1202,21 @@ public class FileHandleManagerImpl implements FileHandleManager {
 
 	/**
 	 * Registers an object that the user uploaded with their own broker credentials. Any user may register objects
-	 * under their own prefix: the broker only lets a user write under {baseKey/}{projectId}/{userId}/, and Synapse can
-	 * only check the object with GetObjectAttributes.
+	 * under their own prefix: the broker only lets a user write under {userId}/ in a project's own bucket (or
+	 * {baseKey/}{projectId}/{userId}/ in a shared one), and Synapse can only check the object with GetObjectAttributes.
 	 */
 	S3FileHandle createUserSignedS3FileHandle(UserInfo userInfo, S3FileHandle fileHandle, UserSignedS3StorageLocationSetting storageLocation) {
-		if (!fileHandle.getBucketName().equals(storageLocation.getBucket())) {
+		if (!UserSignedStorageUtils.isBucketOf(storageLocation, fileHandle.getBucketName())) {
 			throw new IllegalArgumentException("The bucket for UserSignedS3StorageLocationSetting.id=" + fileHandle.getStorageLocationId()
-					+ " does not match the provided bucket: " + fileHandle.getBucketName());
+					+ (UserSignedStorageUtils.hasProjectBuckets(storageLocation)
+							? " must be a project's bucket " + storageLocation.getBucketNamePattern() + " but was: "
+							: " does not match the provided bucket: ")
+					+ fileHandle.getBucketName());
 		}
 		if (!UserSignedStorageUtils.isKeyOfUser(storageLocation, fileHandle.getKey(), userInfo.getId())) {
 			throw new IllegalArgumentException("The key for UserSignedS3StorageLocationSetting.id=" + fileHandle.getStorageLocationId()
-					+ " must start with " + UserSignedStorageUtils.getBasePrefix(storageLocation) + "{projectId}/" + userInfo.getId()
-					+ "/ but was: " + fileHandle.getKey());
+					+ " must start with " + UserSignedStorageUtils.describeKeyPrefix(storageLocation, userInfo.getId())
+					+ " but was: " + fileHandle.getKey());
 		}
 		Long objectSize;
 		try {
