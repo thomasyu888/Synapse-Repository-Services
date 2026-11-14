@@ -62,7 +62,7 @@ public class CredentialServiceTest {
 	/** Project syn100's own bucket, from the broker's template. */
 	static final String BUCKET = "sandbox-project-100";
 	static final String KEY = "arn:aws:kms:us-east-1:000000000000:key/k-100";
-	static final String SESSION_ARN = "arn:aws:sts::000000000000:assumed-role/synapse-user-data/u3350001-p100";
+	static final String SESSION_ARN = "arn:aws:sts::000000000000:assumed-role/synapse-user-data/u3350001-p100-kc-a";
 
 	@Mock
 	LoginTokenVerifier verifier;
@@ -162,7 +162,9 @@ public class CredentialServiceTest {
 		ArgumentCaptor<SessionRequest> session = ArgumentCaptor.forClass(SessionRequest.class);
 		verify(sts).assume(session.capture());
 		assertEquals(TestConfigs.ROLE, session.getValue().roleArn());
-		assertEquals("u3350001-p100", session.getValue().roleSessionName());
+		// The login service's user id is in the session's name and its synapseLoginSub tag.
+		assertEquals("u3350001-p100-kc-a", session.getValue().roleSessionName());
+		assertEquals(SUB_A, session.getValue().loginSub());
 		assertEquals(3600, session.getValue().durationSeconds());
 		assertNull(session.getValue().externalId());
 		assertTrue(session.getValue().sessionPolicy().contains("arn:aws:s3:::sandbox-project-100/3350001/*"));
@@ -178,6 +180,7 @@ public class CredentialServiceTest {
 		assertEquals("syn102", row.entityId());
 		assertEquals("read_write", row.permission());
 		assertEquals("ALLOWED", row.outcome());
+		assertNull(row.code());
 		assertEquals(SESSION_ARN, row.sessionArn());
 	}
 
@@ -503,6 +506,50 @@ public class CredentialServiceTest {
 		BrokerException e = refused("read_write");
 		assertEquals(502, e.getStatus());
 		assertDeniedAudit(BrokerException.UPSTREAM_UNAVAILABLE);
+	}
+
+	@Test
+	public void testIssueCredentialsWithServiceAccount() {
+		// A pipeline's client-credentials token: its subject is the service account's id.
+		String serviceAccount = "3141a7f2-7a0d-4194-bcbd-74fb5c8f1542";
+		when(verifier.verifyAuthorizationHeader("Bearer pipeline-token")).thenReturn(new LoginClaims(serviceAccount,
+				"pipeline-demo", "service-account-pipeline-demo", null, false, true, NOW.plusSeconds(300)));
+		when(bindings.findByLoginSub(serviceAccount))
+				.thenReturn(Optional.of(new Binding(serviceAccount, USER_A, Binding.SOURCE_PIPELINE, null, NOW)));
+
+		// call under test
+		service.issueCredentials("Bearer pipeline-token", SYN, new CredentialRequest("syn102", "read_write"));
+
+		ArgumentCaptor<SessionRequest> session = ArgumentCaptor.forClass(SessionRequest.class);
+		verify(sts).assume(session.capture());
+		assertEquals("u3350001-p100-" + serviceAccount, session.getValue().roleSessionName());
+		assertEquals(serviceAccount, session.getValue().loginSub());
+		AuditEntry row = onlyAuditRow();
+		assertEquals(serviceAccount, row.loginSub());
+		assertNull(row.code());
+	}
+
+	@Test
+	public void testIssueCredentialsWithLoginSubTooLongForTheSessionName() {
+		String longSub = "a".repeat(60);
+		when(verifier.verifyAuthorizationHeader(LOGIN)).thenReturn(
+				new LoginClaims(longSub, "identity-broker-sdk", "researcher", "r@example.org", true, false, NOW.plusSeconds(300)));
+		when(bindings.findByLoginSub(longSub))
+				.thenReturn(Optional.of(new Binding(longSub, USER_A, Binding.SOURCE_SNAPSHOT, null, NOW)));
+
+		// call under test
+		request("read_write");
+
+		ArgumentCaptor<SessionRequest> session = ArgumentCaptor.forClass(SessionRequest.class);
+		verify(sts).assume(session.capture());
+		// The old name; the tag and the audit row still carry the loginSub, and the row says so.
+		assertEquals("u3350001-p100", session.getValue().roleSessionName());
+		assertTrue(session.getValue().loginSubTagged());
+		AuditEntry row = onlyAuditRow();
+		assertEquals("CREDENTIALS", row.event());
+		assertEquals("ALLOWED", row.outcome());
+		assertEquals(longSub, row.loginSub());
+		assertEquals(SessionRequest.LOGIN_SUB_NOT_IN_SESSION_NAME, row.code());
 	}
 
 	@Test

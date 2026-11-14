@@ -166,19 +166,26 @@ public class CredentialService {
 		String readPrefix = target.readPrefix;
 		String writePrefix = permission == Permission.READ_WRITE ? readPrefix + userId + "/" : null;
 		String policy = SessionPolicyFactory.build(target.bucket, readPrefix, writePrefix, kmsKeyArn, permission);
+		SessionRequest sessionRequest = new SessionRequest(target.roleArn, target.externalId, userId, projectId,
+				login.subject(), policy, config.sessionDurationSeconds());
+		String loginSubFallback = sessionRequest.loginSubFallback();
+		if (loginSubFallback != null) {
+			// AWS's records then name the user only through the session's userId; the audit row keeps the loginSub.
+			LOG.log(Level.WARNING, "Session " + sessionRequest.roleSessionName() + ": " + loginSubFallback
+					+ " (the loginSub is too long or has characters STS refuses)");
+		}
 		AssumedSession session;
 		try {
-			session = sessions.assume(new SessionRequest(target.roleArn, target.externalId, userId, projectId, policy,
-					config.sessionDurationSeconds()));
+			session = sessions.assume(sessionRequest);
 		} catch (RuntimeException e) {
-			LOG.log(Level.ERROR, "AssumeRole on " + target.roleArn + " for u" + userId + "-p" + projectId + " failed: "
-					+ e.getMessage(), e);
+			LOG.log(Level.ERROR, "AssumeRole on " + target.roleArn + " for " + sessionRequest.roleSessionName()
+					+ " failed: " + e.getMessage(), e);
 			throw new BrokerException(502, BrokerException.UPSTREAM_UNAVAILABLE, "AWS STS refused or failed");
 		}
 
-		// 9. Audit, before the credentials leave.
+		// 9. Audit, before the credentials leave. Its code says when the session's name or tags lack the loginSub.
 		audit.record(AuditEntry.draft(AuditEvent.CREDENTIALS, login.subject(), userId, projectId, entityId,
-				permission.wire(), "ALLOWED", null, session.sessionArn(), null));
+				permission.wire(), "ALLOWED", loginSubFallback, session.sessionArn(), null));
 
 		return new CredentialResponse(session.accessKeyId(), session.secretAccessKey(), session.sessionToken(),
 				session.expiration().toString(), config.region(), config.s3PublicEndpoint(), target.bucket,
