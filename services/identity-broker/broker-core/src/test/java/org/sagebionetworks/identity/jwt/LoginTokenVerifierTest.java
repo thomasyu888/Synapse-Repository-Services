@@ -10,6 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -32,7 +33,7 @@ public class LoginTokenVerifierTest {
 	public void before() {
 		tokens = new TestTokens();
 		LoginTokenPolicy policy = new LoginTokenPolicy(TestTokens.ISSUER, "identity-broker",
-				Set.of("identity-broker-web", "identity-broker-sdk", "pipeline-demo"), Set.of("pipeline-demo"),
+				Set.of("identity-broker-web", "identity-broker-sdk", "synapse-web", "pipeline-demo"), Set.of("pipeline-demo"),
 				Duration.ofSeconds(30));
 		verifier = new LoginTokenVerifier(policy, tokens.keySource(), Clock.fixed(NOW, ZoneOffset.UTC));
 	}
@@ -127,8 +128,48 @@ public class LoginTokenVerifierTest {
 	@Test
 	public void testWrongClient() {
 		Map<String, Object> c = good();
-		c.put("azp", "synapse-web");
+		c.put("azp", "synapse-sandbox");
 		assertEquals(LoginTokenException.WRONG_CLIENT, refused(tokens.sign(c)).getCode());
+	}
+
+	@Test
+	public void testDirectLoginAccessToken() {
+		// The access token of Synapse's direct sign-in client, which the sign-in page keeps for the broker.
+		Map<String, Object> c = good();
+		c.put("azp", "synapse-web");
+		c.put("aud", "identity-broker");
+		LoginClaims claims = verifier.verify(tokens.sign(c));
+		assertEquals("synapse-web", claims.clientId());
+		assertTrue(claims.emailVerified());
+	}
+
+	@Test
+	public void testDirectLoginIdTokenRefused() {
+		// The ID token the same sign-in hands to Synapse: never a login token for the broker.
+		Map<String, Object> c = good();
+		c.put("typ", "ID");
+		c.put("aud", "synapse-web");
+		c.put("azp", "synapse-web");
+		assertEquals(LoginTokenException.INVALID_TOKEN, refused(tokens.sign(c)).getCode());
+	}
+
+	@Test
+	public void testDirectLoginIdTokenWithBrokerAudienceRefused() {
+		Map<String, Object> c = good();
+		c.put("typ", "ID");
+		c.put("aud", List.of("synapse-web", "identity-broker"));
+		c.put("azp", "synapse-web");
+		assertEquals(LoginTokenException.INVALID_TOKEN, refused(tokens.sign(c)).getCode());
+	}
+
+	@Test
+	public void testCognitoIdTokenRefused() {
+		Map<String, Object> c = good();
+		c.remove("typ");
+		c.remove("azp");
+		c.put("client_id", "synapse-web");
+		c.put("token_use", "id");
+		assertEquals(LoginTokenException.INVALID_TOKEN, refused(tokens.sign(c)).getCode());
 	}
 
 	@Test

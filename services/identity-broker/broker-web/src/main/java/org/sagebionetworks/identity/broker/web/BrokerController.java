@@ -49,6 +49,7 @@ public class BrokerController {
 		m.put("issuer", config.issuer());
 		m.put("webClientId", config.webClientId());
 		m.put("sdkClientId", config.sdkClientId());
+		m.put("directLoginClientId", config.directLoginClientId());
 		m.put("authorizationEndpoint", config.authorizationEndpoint());
 		m.put("tokenEndpoint", config.tokenEndpoint());
 		return m;

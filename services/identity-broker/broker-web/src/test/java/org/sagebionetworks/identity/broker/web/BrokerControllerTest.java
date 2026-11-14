@@ -104,6 +104,7 @@ public class BrokerControllerTest {
 				.andExpect(jsonPath("$.issuer").value("http://127.0.0.1:8180/realms/synapse-id"))
 				.andExpect(jsonPath("$.webClientId").value("identity-broker-web"))
 				.andExpect(jsonPath("$.sdkClientId").value("identity-broker-sdk"))
+				.andExpect(jsonPath("$.directLoginClientId").value("synapse-web"))
 				.andExpect(jsonPath("$.tokenEndpoint").value("http://127.0.0.1:8180/realms/synapse-id/protocol/openid-connect/token"));
 	}
 

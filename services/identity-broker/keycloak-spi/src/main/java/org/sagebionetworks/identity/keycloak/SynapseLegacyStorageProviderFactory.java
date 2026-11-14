@@ -97,7 +97,7 @@ public class SynapseLegacyStorageProviderFactory implements UserStorageProviderF
 		String brokerUrl = setting(model, BROKER_URL);
 		BrokerAdminClient broker = brokerUrl == null ? null
 				: new BrokerAdminClient(http, brokerUrl, setting(model, BROKER_ADMIN_PASSWORD));
-		return new SynapseLegacyStorageProvider(session, model, migrator, broker);
+		return new SynapseLegacyStorageProvider(session, model, migrator, broker, new KeycloakVerificationEmail(session));
 	}
 
 	private static String blankToNull(String s) {

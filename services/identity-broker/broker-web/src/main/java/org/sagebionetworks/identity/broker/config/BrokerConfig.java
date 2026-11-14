@@ -30,6 +30,10 @@ import org.sagebionetworks.identity.synapse.HttpSynapseClient;
  * {@code BROKER_MIGRATION_SOURCE_IDENTITY} (default {@code synapse-migration}; {@code none} for a principal that
  * cannot set one, such as S3 Batch Operations). A project's bucket and key admit it only while the broker holds that
  * project's migration window open. Neither comes from a request.
+ * <p>
+ * {@code BROKER_DIRECT_LOGIN_CLIENT_ID} names the login service's client for Synapse's own sign-in page (default
+ * {@code synapse-web}), which signs users in without a redirect: the page keeps that client's access token for the
+ * broker and hands Synapse only its ID token. It is in {@code BROKER_ALLOWED_CLIENTS} like the broker's own clients.
  */
 public record BrokerConfig(
 		String issuer,
@@ -39,6 +43,7 @@ public record BrokerConfig(
 		Set<String> serviceAccountClients,
 		String webClientId,
 		String sdkClientId,
+		String directLoginClientId,
 		String authorizationEndpoint,
 		String tokenEndpoint,
 		String synapseRepoUrl,
@@ -87,10 +92,11 @@ public record BrokerConfig(
 				issuer,
 				e.get("BROKER_JWKS_URL", issuer + "/protocol/openid-connect/certs"),
 				e.get("BROKER_AUDIENCE", "identity-broker"),
-				e.set("BROKER_ALLOWED_CLIENTS", "identity-broker-web,identity-broker-sdk,pipeline-demo"),
+				e.set("BROKER_ALLOWED_CLIENTS", "identity-broker-web,identity-broker-sdk,synapse-web,pipeline-demo"),
 				e.set("BROKER_SERVICE_ACCOUNT_CLIENTS", "pipeline-demo"),
 				e.get("BROKER_WEB_CLIENT_ID", "identity-broker-web"),
 				e.get("BROKER_SDK_CLIENT_ID", "identity-broker-sdk"),
+				e.get("BROKER_DIRECT_LOGIN_CLIENT_ID", "synapse-web"),
 				e.get("BROKER_AUTHORIZATION_ENDPOINT", issuer + "/protocol/openid-connect/auth"),
 				e.get("BROKER_TOKEN_ENDPOINT", issuer + "/protocol/openid-connect/token"),
 				repoUrl,

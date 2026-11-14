@@ -4,10 +4,14 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import org.jboss.logging.Logger;
+import org.keycloak.OAuth2Constants;
 import org.keycloak.component.ComponentModel;
 import org.keycloak.credential.CredentialInput;
 import org.keycloak.credential.CredentialInputValidator;
+import org.keycloak.email.EmailException;
+import org.keycloak.http.HttpRequest;
 import org.keycloak.models.AbstractKeycloakTransaction;
+import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserCredentialModel;
@@ -18,6 +22,8 @@ import org.keycloak.storage.user.ImportedUserValidation;
 import org.sagebionetworks.identity.http.BrokerAdminClient;
 import org.sagebionetworks.identity.migration.LegacyUserMigrator;
 import org.sagebionetworks.identity.migration.MigrationResult;
+
+import jakarta.ws.rs.core.MultivaluedMap;
 
 /**
  * The {@code synapse-legacy} user-storage provider: Keycloak's counterpart of
@@ -32,8 +38,12 @@ import org.sagebionetworks.identity.migration.MigrationResult;
  * <li>clears the federation link, so later sign-ins use only Keycloak's own
  * credential and never call Synapse;</li>
  * <li>stores the password as the user's local credential;</li>
- * <li>marks the email unverified and adds the {@code VERIFY_EMAIL} required
- * action, so the code goes to the snapshot address;</li>
+ * <li>marks the email unverified, and has the snapshot address verified: in a
+ * browser sign-in, with the {@code VERIFY_EMAIL} required action, which shows
+ * Keycloak's page; in a direct-grant (password grant) sign-in, which Keycloak
+ * would roll back at a required action, by sending the verification link
+ * itself ({@link VerificationEmail}), so that the sign-in completes with
+ * {@code email_verified} false until the link is followed;</li>
  * <li>once Keycloak commits the sign-in, records a {@code MIGRATED} audit row
  * with the broker (or logs it).</li>
  * </ol>
@@ -49,13 +59,15 @@ public class SynapseLegacyStorageProvider implements UserStorageProvider, Creden
 	private final ComponentModel model;
 	private final LegacyUserMigrator migrator;
 	private final BrokerAdminClient broker;
+	private final VerificationEmail verificationEmail;
 
 	public SynapseLegacyStorageProvider(KeycloakSession session, ComponentModel model, LegacyUserMigrator migrator,
-			BrokerAdminClient broker) {
+			BrokerAdminClient broker, VerificationEmail verificationEmail) {
 		this.session = session;
 		this.model = model;
 		this.migrator = migrator;
 		this.broker = broker;
+		this.verificationEmail = verificationEmail;
 	}
 
 	/**
@@ -95,27 +107,66 @@ public class SynapseLegacyStorageProvider implements UserStorageProvider, Creden
 					result.status());
 			return false;
 		}
-		completeMigration(user, password);
-		LOG.infof("Migrated legacy user %s (synapseUserId %s); email verification required", user.getUsername(),
-				synapseUserId);
+		boolean directGrant = isDirectGrant();
+		if (directGrant && !sendVerificationEmail(realm, user)) {
+			// Nothing has changed: the next sign-in tries the migration, and the email, again.
+			return false;
+		}
+		completeMigration(user, password, directGrant);
+		LOG.infof("Migrated legacy user %s (synapseUserId %s) in a %s sign-in; email verification required",
+				user.getUsername(), synapseUserId, directGrant ? "direct-grant" : "browser");
 		recordMigrationAfterCommit(realm, user, synapseUserId);
 		return true;
 	}
 
 	/**
 	 * Unlink first, so the credential update goes to Keycloak's own password
-	 * store rather than back to this provider.
+	 * store rather than back to this provider. A direct grant gets no required
+	 * action: Keycloak refuses and rolls back a direct grant that has one.
 	 */
-	void completeMigration(UserModel user, String password) {
+	void completeMigration(UserModel user, String password, boolean directGrant) {
 		user.setFederationLink(null);
 		user.credentialManager().updateCredential(UserCredentialModel.password(password, false));
 		user.setEmailVerified(false);
-		user.addRequiredAction(UserModel.RequiredAction.VERIFY_EMAIL);
+		if (!directGrant) {
+			user.addRequiredAction(UserModel.RequiredAction.VERIFY_EMAIL);
+		}
+	}
+
+	/**
+	 * A password grant ({@code grant_type=password} at the token endpoint), as
+	 * Synapse's sign-in page sends. A browser sign-in posts Keycloak's own login
+	 * form instead.
+	 */
+	boolean isDirectGrant() {
+		HttpRequest request = session.getContext().getHttpRequest();
+		if (request == null) {
+			return false;
+		}
+		try {
+			MultivaluedMap<String, String> form = request.getDecodedFormParameters();
+			return form != null && OAuth2Constants.PASSWORD.equals(form.getFirst(OAuth2Constants.GRANT_TYPE));
+		} catch (RuntimeException e) {
+			// Not a form post.
+			return false;
+		}
+	}
+
+	boolean sendVerificationEmail(RealmModel realm, UserModel user) {
+		ClientModel client = session.getContext().getClient();
+		try {
+			verificationEmail.send(realm, user, client == null ? null : client.getClientId());
+			return true;
+		} catch (EmailException | RuntimeException e) {
+			LOG.errorf(e, "Could not send %s the email-verification link; the legacy sign-in is refused and nothing is "
+					+ "migrated until it can be sent", user.getUsername());
+			return false;
+		}
 	}
 
 	void recordMigrationAfterCommit(RealmModel realm, UserModel user, String synapseUserId) {
-		// Keycloak rolls back a sign-in that stops at a required action (the direct grant stops at
-		// VERIFY_EMAIL), which undoes the migration; only a committed migration may be audited.
+		// Keycloak rolls back a sign-in that fails after this provider said yes (a direct grant that meets a
+		// required action, for one), which undoes the migration; only a committed migration may be audited.
 		String loginSub = user.getId();
 		String realmName = realm.getName();
 		session.getTransactionManager().enlistAfterCompletion(new AbstractKeycloakTransaction() {

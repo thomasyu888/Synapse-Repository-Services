@@ -18,7 +18,8 @@ public class BrokerConfigTest {
 	public void testDefaults() {
 		BrokerConfig c = TestConfigs.config();
 		assertEquals("identity-broker", c.audience());
-		assertEquals(Set.of("identity-broker-web", "identity-broker-sdk", "pipeline-demo"), c.allowedClients());
+		assertEquals(Set.of("identity-broker-web", "identity-broker-sdk", "synapse-web", "pipeline-demo"), c.allowedClients());
+		assertEquals("synapse-web", c.directLoginClientId());
 		assertEquals(Set.of("pipeline-demo"), c.serviceAccountClients());
 		assertEquals("http://backend:8080/services-repository-develop-SNAPSHOT/auth/v1", c.synapseAuthUrl());
 		assertEquals("http://backend:8080/services-repository-develop-SNAPSHOT/file/v1", c.synapseFileUrl());
