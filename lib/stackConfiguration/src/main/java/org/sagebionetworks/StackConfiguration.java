@@ -565,6 +565,14 @@ public interface StackConfiguration {
 	public String getOAuth2SageBioDiscoveryDocument();
 
 	/**
+	 * The Sage Bionetworks identity provider's public client for direct sign-in, whose ID tokens a browser exchanges
+	 * for a Synapse session (the required {@code aud} of those tokens). Blank when direct sign-in is off.
+	 * 
+	 * @return
+	 */
+	public String getOAuth2SageBioDirectClientId();
+
+	/**
 	 * OIDC Client ID for NIH RAS Identity Provider
 	 * @return
 	 */

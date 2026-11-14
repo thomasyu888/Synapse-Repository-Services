@@ -23,6 +23,7 @@ import org.sagebionetworks.repo.model.auth.TwoFactorAuthRecoveryCodes;
 import org.sagebionetworks.repo.model.auth.TwoFactorAuthResetRequest;
 import org.sagebionetworks.repo.model.auth.TwoFactorAuthStatus;
 import org.sagebionetworks.repo.model.oauth.OAuthAccountCreationRequest;
+import org.sagebionetworks.repo.model.oauth.OAuthIdTokenValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlResponse;
@@ -77,6 +78,19 @@ public interface AuthenticationService {
 	OAuthUrlResponse getOAuthAuthenticationUrl(OAuthUrlRequest request);
 
 	LoginResponse validateOAuthAuthenticationCodeAndLogin(OAuthValidationRequest request, String tokenIssuer) throws NotFoundException;
+
+	/**
+	 * Signs a user in with an ID token that the {@link OAuthProvider#SAGE_BIONETWORKS} provider issued to its direct
+	 * sign-in client in the browser. The account is found as
+	 * {@link #validateOAuthAuthenticationCodeAndLogin(OAuthValidationRequest, String)} finds it.
+	 * 
+	 * @throws org.sagebionetworks.repo.model.UnauthenticatedException if the ID token is not genuine, not current, or
+	 *                                                                 not for the direct sign-in client
+	 * @throws org.sagebionetworks.repo.manager.oauth.EmailNotVerifiedException if no account is bound to the token's
+	 *                                                                          subject and its email is not verified
+	 * @throws NotFoundException if no account matches the token
+	 */
+	LoginResponse loginWithOAuthIdToken(OAuthIdTokenValidationRequest request, String tokenIssuer) throws NotFoundException;
 	
 	LoginResponse createAccountViaOauth(OAuthAccountCreationRequest request, String tokenIssuer) throws NotFoundException;
 

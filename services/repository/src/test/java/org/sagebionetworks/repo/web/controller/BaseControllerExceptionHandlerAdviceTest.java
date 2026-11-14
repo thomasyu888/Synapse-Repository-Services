@@ -5,6 +5,7 @@ import org.junit.Before;
 import org.junit.Test;
 import org.reflections.Reflections;
 import org.reflections.scanners.Scanners;
+import org.sagebionetworks.repo.manager.oauth.EmailNotVerifiedException;
 import org.sagebionetworks.repo.model.ErrorResponse;
 import org.sagebionetworks.repo.model.ErrorResponseCode;
 import org.sagebionetworks.repo.model.UnauthenticatedException;
@@ -169,6 +170,17 @@ public class BaseControllerExceptionHandlerAdviceTest {
 
 		assertEquals(ErrorResponseCode.SUBMISSION_CONTEXT_MISMATCH, response.getErrorCode());
 		assertEquals("mismatch", response.getReason());
+	}
+
+	@Test
+	public void testHandleEmailNotVerifiedException() {
+		EmailNotVerifiedException ex = new EmailNotVerifiedException("verify it first");
+
+		// call under test
+		ErrorResponse response = (ErrorResponse) controller.handleEmailNotVerifiedException(ex, request);
+
+		assertEquals(ErrorResponseCode.EMAIL_NOT_VERIFIED, response.getErrorCode());
+		assertEquals("verify it first", response.getReason());
 	}
 
 	@Test

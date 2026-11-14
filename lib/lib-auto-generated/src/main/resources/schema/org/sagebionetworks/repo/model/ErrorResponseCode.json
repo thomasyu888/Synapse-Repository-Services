@@ -53,6 +53,10 @@
 		{
 			"name": "SUBMISSION_CONTEXT_MISMATCH",
 			"description": "The submission context in the request's data does not match whether the request is an initial request or a renewal."
+		},
+		{
+			"name": "EMAIL_NOT_VERIFIED",
+			"description": "The identity provider has not verified the user's email address, so Synapse cannot match it to an account. The user must verify the email with the provider first."
 		}
 	]
 }

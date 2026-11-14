@@ -15,6 +15,7 @@ import org.apache.logging.log4j.Logger;
 import org.sagebionetworks.repo.manager.UserCertificationRequiredException;
 import org.sagebionetworks.repo.manager.authentication.PasswordResetViaEmailRequiredException;
 import org.sagebionetworks.repo.manager.loginlockout.UnsuccessfulLoginLockoutException;
+import org.sagebionetworks.repo.manager.oauth.EmailNotVerifiedException;
 import org.sagebionetworks.repo.manager.oauth.OAuthClientNotVerifiedException;
 import org.sagebionetworks.repo.manager.password.InvalidPasswordException;
 import org.sagebionetworks.repo.manager.table.InvalidTableQueryFacetColumnRequestException;
@@ -1082,6 +1083,13 @@ public class BaseControllerExceptionHandlerAdvice {
 	BaseError handleOAuthClientNotVerifiedException(OAuthClientNotVerifiedException ex,
 														HttpServletRequest request){
 		return handleException(ex, request, true, ErrorResponseCode.OAUTH_CLIENT_NOT_VERIFIED);
+	}
+
+	@ExceptionHandler(EmailNotVerifiedException.class)
+	@ResponseStatus(HttpStatus.FORBIDDEN)
+	public @ResponseBody
+	BaseError handleEmailNotVerifiedException(EmailNotVerifiedException ex, HttpServletRequest request) {
+		return handleException(ex, request, false, ErrorResponseCode.EMAIL_NOT_VERIFIED);
 	}
 	
 	@ExceptionHandler(TwoFactorAuthRequiredException.class)

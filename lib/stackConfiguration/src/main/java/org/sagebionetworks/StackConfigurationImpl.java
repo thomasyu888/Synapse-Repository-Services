@@ -863,6 +863,15 @@ public class StackConfigurationImpl implements StackConfiguration {
 	public String getOAuth2SageBioDiscoveryDocument() {
 		return configuration.getProperty("org.sagebionetworks.oauth2.sagebio.discoveryDocument");
 	}
+
+	/**
+	 * The public client of the Sage Bionetworks Identity Provider whose ID tokens sign users in directly
+	 * @return
+	 */
+	@Override
+	public String getOAuth2SageBioDirectClientId() {
+		return configuration.getProperty("org.sagebionetworks.oauth2.sagebio.direct.client.id");
+	}
 	
 	/**
 	 * OIDC Client ID for NIH RAS Identity Provider

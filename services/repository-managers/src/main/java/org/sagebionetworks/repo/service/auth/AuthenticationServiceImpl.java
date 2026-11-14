@@ -11,10 +11,12 @@ import org.sagebionetworks.repo.manager.authentication.PersonalAccessTokenManage
 import org.sagebionetworks.repo.manager.authentication.TermsOfServiceManager;
 import org.sagebionetworks.repo.manager.authentication.TwoFactorAuthManager;
 import org.sagebionetworks.repo.manager.oauth.AliasAndType;
+import org.sagebionetworks.repo.manager.oauth.EmailNotVerifiedException;
 import org.sagebionetworks.repo.manager.oauth.OAuthManager;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.oauth.ProvidedUserInfo;
+import org.sagebionetworks.repo.manager.oauth.SageBioIdTokenVerifier;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.RealmDao;
 import org.sagebionetworks.repo.model.UnauthorizedException;
@@ -46,6 +48,7 @@ import org.sagebionetworks.repo.model.auth.TwoFactorAuthResetRequest;
 import org.sagebionetworks.repo.model.auth.TwoFactorAuthStatus;
 import org.sagebionetworks.repo.model.dbo.principal.PrincipalOidcBinding;
 import org.sagebionetworks.repo.model.oauth.OAuthAccountCreationRequest;
+import org.sagebionetworks.repo.model.oauth.OAuthIdTokenValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlResponse;
@@ -93,6 +96,9 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 	
 	@Autowired
 	private TermsOfServiceManager tosManager;
+	
+	@Autowired
+	private SageBioIdTokenVerifier sageBioIdTokenVerifier;
 	
 	@WriteTransaction
 	@Override
@@ -166,34 +172,63 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		// Use the authentication code to lookup the user's information.
 		ProvidedUserInfo providedInfo = oauthManager.validateUserWithProvider(request.getProvider(), request.getAuthenticationCode(), request.getRedirectUrl());
 		
+		return loginWithProvidedUserInfo(request.getProvider(), providedInfo, tokenIssuer, false);
+	}
+	
+	@Override
+	public LoginResponse loginWithOAuthIdToken(OAuthIdTokenValidationRequest request, String tokenIssuer) throws NotFoundException {
+		ValidateArgument.required(request, "The request");
+		ValidateArgument.required(request.getProvider(), "The provider");
+		ValidateArgument.requirement(OAuthProvider.SAGE_BIONETWORKS.equals(request.getProvider()),
+				"Only " + OAuthProvider.SAGE_BIONETWORKS.name() + " ID tokens are accepted.");
+		ValidateArgument.requiredNotBlank(request.getIdToken(), "The idToken");
+		
+		// Unlike an authorization code, which Synapse redeems at the provider itself, this token comes from the browser
+		ProvidedUserInfo providedInfo = sageBioIdTokenVerifier.verifyIdToken(request.getIdToken());
+		
+		return loginWithProvidedUserInfo(request.getProvider(), providedInfo, tokenIssuer, true);
+	}
+	
+	/**
+	 * @param refuseUnverifiedEmail when true, a subject bound to no account whose provider has not verified its email is
+	 *                              refused with an {@link EmailNotVerifiedException}, so that a client can tell the user
+	 *                              to verify the email rather than to create an account
+	 */
+	private LoginResponse loginWithProvidedUserInfo(OAuthProvider provider, ProvidedUserInfo providedInfo, String tokenIssuer,
+			boolean refuseUnverifiedEmail) throws NotFoundException {
 		if (providedInfo.getSubject() == null) {
-			throw new IllegalArgumentException("OAuthProvider: " + request.getProvider().name() + " did not provide the user subject");
+			throw new IllegalArgumentException("OAuthProvider: " + provider.name() + " did not provide the user subject");
 		}
 		
 		// We first lookup for a potential subject already bound for the given provider
-		PrincipalOidcBinding oidcBinding = userManager.lookupOidcBindingBySubject(request.getProvider(), providedInfo.getSubject()).orElseGet(() -> {
-			PrincipalAlias alias = findPrincipalAlias(request.getProvider(), providedInfo)
-				.orElseThrow(() -> new NotFoundException("Could not find a user matching the " + request.getProvider() + " provider information."));
+		PrincipalOidcBinding oidcBinding = userManager.lookupOidcBindingBySubject(provider, providedInfo.getSubject()).orElseGet(() -> {
+			if (refuseUnverifiedEmail && providedInfo.getUsersVerifiedEmail() == null) {
+				throw new EmailNotVerifiedException("The " + provider.name() + " email address " + providedInfo.getEmail()
+						+ " is not verified yet. Verify it with the provider, then sign in again.");
+			}
+			
+			PrincipalAlias alias = findPrincipalAlias(provider, providedInfo)
+				.orElseThrow(() -> new NotFoundException("Could not find a user matching the " + provider + " provider information."));
 			
 			// Finally, we also migrate the user to the oauth provider subject (See https://sagebionetworks.jira.com/browse/PLFM-7302)
-			return userManager.bindUserToOidcSubject(alias, request.getProvider(), providedInfo.getSubject());
+			return userManager.bindUserToOidcSubject(alias, provider, providedInfo.getSubject());
 		});
 		
 		Long loggedInUserId = oidcBinding.getUserId();
 		
 		// In https://sagebionetworks.jira.com/browse/PLFM-8198 we added the alias FK and we need to backfill
 		// but the following should only be done for the special cases of Google and ORCiD alias types
-		if ((OAuthProvider.GOOGLE_OAUTH_2_0.equals(request.getProvider()) || OAuthProvider.ORCID.equals(request.getProvider())) && 
+		if ((OAuthProvider.GOOGLE_OAUTH_2_0.equals(provider) || OAuthProvider.ORCID.equals(provider)) && 
 				oidcBinding.getAliasId() == null) {
 						
-			PrincipalAlias alias = findPrincipalAlias(request.getProvider(), providedInfo).orElseThrow(() -> {
+			PrincipalAlias alias = findPrincipalAlias(provider, providedInfo).orElseThrow(() -> {
 				// If an alias is not found the user deleted the associated alias and the binding is not valid anymore
 				userManager.deleteOidcBinding(oidcBinding.getBindingId());
 				
-				LOGGER.warn("A {} OIDC binding was found for user {} but no matching alias was found (The binding has been deleted)", request.getProvider(), oidcBinding.getUserId());
+				LOGGER.warn("A {} OIDC binding was found for user {} but no matching alias was found (The binding has been deleted)", provider, oidcBinding.getUserId());
 				
 				// The not found exception will send the user to the registration page
-				return new NotFoundException("Could not find a user matching the " + request.getProvider() + " provider information.");
+				return new NotFoundException("Could not find a user matching the " + provider + " provider information.");
 			});
 
 			if (!alias.getPrincipalId().equals(oidcBinding.getUserId())) {
@@ -202,11 +237,11 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 				// the past and added that alias to another account)
 				userManager.deleteOidcBinding(oidcBinding.getBindingId());
 				
-				userManager.bindUserToOidcSubject(alias, request.getProvider(), providedInfo.getSubject());
+				userManager.bindUserToOidcSubject(alias, provider, providedInfo.getSubject());
 				
 				loggedInUserId = alias.getPrincipalId();
 				
-				LOGGER.warn("A {} OIDC binding was found for user {} but the alias {} belongs to user {} (The binding has been migrated)", request.getProvider(), oidcBinding.getUserId(), alias.getAliasId(), alias.getPrincipalId());
+				LOGGER.warn("A {} OIDC binding was found for user {} but the alias {} belongs to user {} (The binding has been migrated)", provider, oidcBinding.getUserId(), alias.getAliasId(), alias.getPrincipalId());
 			} else {
 				// See See https://sagebionetworks.jira.com/browse/PLFM-8198, we backfill the missing alias
 				userManager.setOidcBindingAlias(oidcBinding, alias);
@@ -215,20 +250,20 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		}
 		
 		// the realm of the user must match the realm of the OAuth Provider
-		IdentityProvider identityProvider = new OAuthIdentityProvider().setProvider(request.getProvider());
+		IdentityProvider identityProvider = new OAuthIdentityProvider().setProvider(provider);
 		Optional<String> optionalRealmId = realmDao.getRealmIdForIdentityProvider(identityProvider);
 		if (optionalRealmId.isEmpty()) {
-			throw new IllegalStateException("There is no security realm associated with "+request.getProvider().name());
+			throw new IllegalStateException("There is no security realm associated with "+provider.name());
 		}
 		UserInfo user = userManager.getUserInfo(loggedInUserId);
 		if (!user.getRealmId().equals(optionalRealmId.get())) {
 			throw new IllegalArgumentException("Cannot authenticate user "+loggedInUserId+
-				" using OAuth provider "+request.getProvider().name()+" since they are associated with different security realms.");
+				" using OAuth provider "+provider.name()+" since they are associated with different security realms.");
 		}
 		
 		// Return the user's access token
 		return authManager.loginWithNoPasswordCheck(loggedInUserId, tokenIssuer, 
-				IdentityProviderName.valueOf(request.getProvider().toString()));
+				IdentityProviderName.valueOf(provider.toString()));
 	}
 	
 	private Optional<PrincipalAlias> findPrincipalAlias(OAuthProvider provider, ProvidedUserInfo providedInfo) {

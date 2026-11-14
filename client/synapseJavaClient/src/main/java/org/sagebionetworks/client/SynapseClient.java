@@ -279,6 +279,7 @@ import org.sagebionetworks.repo.model.oauth.OAuthTokenIntrospectionResponse;
 import org.sagebionetworks.repo.model.oauth.OAuthTokenRevocationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlResponse;
+import org.sagebionetworks.repo.model.oauth.OAuthIdTokenValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OIDCAuthorizationRequest;
 import org.sagebionetworks.repo.model.oauth.OIDCAuthorizationRequestDescription;
@@ -2070,6 +2071,15 @@ public interface SynapseClient extends BaseClient {
 	 */
 	LoginResponse validateOAuthAuthenticationCodeForAccessToken(OAuthValidationRequest request)
 			throws SynapseException;
+
+	/**
+	 * Sign in with an ID token that the SAGE_BIONETWORKS identity provider issued to its direct sign-in client.
+	 * 
+	 * @param request the provider (SAGE_BIONETWORKS) and the ID token
+	 * @return the user's access token
+	 * @throws SynapseException
+	 */
+	LoginResponse loginWithOAuthIdToken(OAuthIdTokenValidationRequest request) throws SynapseException;
 	
 	/**
 	 * 

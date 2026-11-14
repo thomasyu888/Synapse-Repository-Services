@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 import static org.sagebionetworks.repo.model.AuthorizationConstants.DEFAULT_REALM_ID;
@@ -27,13 +28,16 @@ import org.sagebionetworks.repo.manager.MessageManager;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.authentication.TermsOfServiceManager;
 import org.sagebionetworks.repo.manager.oauth.AliasAndType;
+import org.sagebionetworks.repo.manager.oauth.EmailNotVerifiedException;
 import org.sagebionetworks.repo.manager.oauth.OAuthManager;
 import org.sagebionetworks.repo.manager.oauth.OIDCTokenManager;
 import org.sagebionetworks.repo.manager.oauth.OpenIDConnectManager;
 import org.sagebionetworks.repo.manager.oauth.ValidatedAccessToken;
 import org.sagebionetworks.repo.manager.oauth.ProvidedUserInfo;
+import org.sagebionetworks.repo.manager.oauth.SageBioIdTokenVerifier;
 import org.sagebionetworks.repo.model.AuthorizationConstants;
 import org.sagebionetworks.repo.model.RealmDao;
+import org.sagebionetworks.repo.model.UnauthenticatedException;
 import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.UserInfo;
 import org.sagebionetworks.repo.model.auth.ChangePasswordWithToken;
@@ -42,6 +46,7 @@ import org.sagebionetworks.repo.model.auth.LoginRequest;
 import org.sagebionetworks.repo.model.auth.LoginResponse;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.auth.NewUser;
+import org.sagebionetworks.repo.model.auth.OAuthIdentityProvider;
 import org.sagebionetworks.repo.model.auth.PasswordResetSignedToken;
 import org.sagebionetworks.repo.model.auth.TermsOfServiceInfo;
 import org.sagebionetworks.repo.model.auth.TermsOfServiceRequirements;
@@ -49,6 +54,7 @@ import org.sagebionetworks.repo.model.auth.TermsOfServiceSignRequest;
 import org.sagebionetworks.repo.model.auth.TermsOfServiceStatus;
 import org.sagebionetworks.repo.model.dbo.principal.PrincipalOidcBinding;
 import org.sagebionetworks.repo.model.oauth.OAuthAccountCreationRequest;
+import org.sagebionetworks.repo.model.oauth.OAuthIdTokenValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlResponse;
@@ -77,6 +83,8 @@ public class AuthenticationServiceImplTest {
 	private OpenIDConnectManager mockOidcManager;
 	@Mock
 	private OIDCTokenManager mockOidcTokenManger;
+	@Mock
+	private SageBioIdTokenVerifier mockSageBioIdTokenVerifier;
 	@InjectMocks
 	private AuthenticationServiceImpl service;
 	
@@ -700,6 +708,204 @@ public class AuthenticationServiceImplTest {
 		});
 	}
 	
+	private static final String ID_TOKEN = "header.claims.signature";
+	private static final String LOGIN_SUBJECT = "0f4c1d6e-6a2b-4c8e-9d11-5b0f3e2a7c90";
+	private static final String LOGIN_EMAIL = "researcher@sandbox.example.org";
+
+	private OAuthIdTokenValidationRequest idTokenRequest() {
+		return new OAuthIdTokenValidationRequest().setProvider(OAuthProvider.SAGE_BIONETWORKS).setIdToken(ID_TOKEN);
+	}
+
+	private ProvidedUserInfo loginServiceUser(boolean emailVerified) {
+		ProvidedUserInfo info = new ProvidedUserInfo();
+		info.setSubject(LOGIN_SUBJECT);
+		info.setEmail(LOGIN_EMAIL);
+		info.setEmailVerified(String.valueOf(emailVerified));
+		if (emailVerified) {
+			info.setUsersVerifiedEmail(LOGIN_EMAIL);
+		}
+		return info;
+	}
+
+	private LoginResponse sageBioLoginResponse() {
+		LoginResponse response = new LoginResponse();
+		response.setAcceptsTermsOfUse(true);
+		response.setAccessToken(ACCESS_TOKEN);
+		response.setAuthenticationReceipt("authentication-receipt");
+		return response;
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithBoundSubject() throws NotFoundException {
+		// A bound subject signs in whatever the token says of its email, as with session2.
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenReturn(loginServiceUser(false));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT))
+				.thenReturn(Optional.of(new PrincipalOidcBinding().setBindingId(9L).setUserId(userId)));
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.SAGE_BIONETWORKS)))
+				.thenReturn(Optional.of(DEFAULT_REALM_ID));
+		when(mockUserManager.getUserInfo(userId)).thenReturn(userInfo);
+		LoginResponse expected = sageBioLoginResponse();
+		when(mockAuthenticationManager.loginWithNoPasswordCheck(userId, ISSUER, IdentityProviderName.SAGE_BIONETWORKS)).thenReturn(expected);
+
+		// call under test
+		LoginResponse result = service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+
+		assertEquals(expected, result);
+		verify(mockUserManager, never()).lookupUserByUsernameOrEmail(any());
+		verify(mockUserManager, never()).bindUserToOidcSubject(any(), any(), any());
+		verifyNoInteractions(mockOAuthManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithVerifiedEmailMatch() throws NotFoundException {
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenReturn(loginServiceUser(true));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT)).thenReturn(Optional.empty());
+		when(mockUserManager.lookupUserByUsernameOrEmail(LOGIN_EMAIL)).thenReturn(principalEmailAlias);
+		when(mockUserManager.bindUserToOidcSubject(principalEmailAlias, OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT))
+				.thenReturn(new PrincipalOidcBinding().setBindingId(9L).setUserId(userId).setAliasId(principalEmailAlias.getAliasId()));
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.SAGE_BIONETWORKS)))
+				.thenReturn(Optional.of(DEFAULT_REALM_ID));
+		when(mockUserManager.getUserInfo(userId)).thenReturn(userInfo);
+		LoginResponse expected = sageBioLoginResponse();
+		when(mockAuthenticationManager.loginWithNoPasswordCheck(userId, ISSUER, IdentityProviderName.SAGE_BIONETWORKS)).thenReturn(expected);
+
+		// call under test
+		LoginResponse result = service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+
+		assertEquals(expected, result);
+		verify(mockUserManager).bindUserToOidcSubject(principalEmailAlias, OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT);
+		verifyNoInteractions(mockOAuthManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithUnverifiedEmailAndNoBinding() {
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenReturn(loginServiceUser(false));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT)).thenReturn(Optional.empty());
+
+		EmailNotVerifiedException e = assertThrows(EmailNotVerifiedException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+		});
+
+		assertEquals("The SAGE_BIONETWORKS email address " + LOGIN_EMAIL
+				+ " is not verified yet. Verify it with the provider, then sign in again.", e.getMessage());
+		verify(mockUserManager, never()).lookupUserByUsernameOrEmail(any());
+		verify(mockUserManager, never()).bindUserToOidcSubject(any(), any(), any());
+		verifyNoInteractions(mockAuthenticationManager, mockRealmDao);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithNoMatchingUser() {
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenReturn(loginServiceUser(true));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT)).thenReturn(Optional.empty());
+		when(mockUserManager.lookupUserByUsernameOrEmail(LOGIN_EMAIL)).thenThrow(new NotFoundException("no such user"));
+
+		assertThrows(NotFoundException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+		});
+
+		verify(mockUserManager, never()).bindUserToOidcSubject(any(), any(), any());
+		verifyNoInteractions(mockAuthenticationManager, mockRealmDao);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithUserInOtherRealm() {
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenReturn(loginServiceUser(true));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT))
+				.thenReturn(Optional.of(new PrincipalOidcBinding().setBindingId(9L).setUserId(userId)));
+		// The sandbox puts SAGE_BIONETWORKS in realm 0; in production it is realm 2.
+		when(mockRealmDao.getRealmIdForIdentityProvider(new OAuthIdentityProvider().setProvider(OAuthProvider.SAGE_BIONETWORKS)))
+				.thenReturn(Optional.of("2"));
+		when(mockUserManager.getUserInfo(userId)).thenReturn(userInfo);
+
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+		});
+
+		verifyNoInteractions(mockAuthenticationManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithInvalidToken() {
+		when(mockSageBioIdTokenVerifier.verifyIdToken(ID_TOKEN)).thenThrow(new UnauthenticatedException("The ID token is not valid"));
+
+		assertThrows(UnauthenticatedException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(idTokenRequest(), ISSUER);
+		});
+
+		verifyNoInteractions(mockUserManager, mockAuthenticationManager, mockRealmDao);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithOtherProvider() {
+		OAuthIdTokenValidationRequest request = idTokenRequest().setProvider(OAuthProvider.GOOGLE_OAUTH_2_0);
+
+		IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(request, ISSUER);
+		});
+
+		assertEquals("Only SAGE_BIONETWORKS ID tokens are accepted.", e.getMessage());
+		verifyNoInteractions(mockSageBioIdTokenVerifier, mockUserManager, mockAuthenticationManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithNoProvider() {
+		OAuthIdTokenValidationRequest request = idTokenRequest().setProvider(null);
+
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(request, ISSUER);
+		});
+
+		verifyNoInteractions(mockSageBioIdTokenVerifier, mockUserManager, mockAuthenticationManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithNoToken() {
+		OAuthIdTokenValidationRequest request = idTokenRequest().setIdToken(" ");
+
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(request, ISSUER);
+		});
+
+		verifyNoInteractions(mockSageBioIdTokenVerifier, mockUserManager, mockAuthenticationManager);
+	}
+
+	@Test
+	public void testLoginWithOAuthIdTokenWithNoRequest() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			service.loginWithOAuthIdToken(null, ISSUER);
+		});
+
+		verifyNoInteractions(mockSageBioIdTokenVerifier, mockUserManager, mockAuthenticationManager);
+	}
+
+	@Test
+	public void testValidateOAuthAuthenticationCodeWithSageBioUnverifiedEmailAndNoBinding() {
+		// session2 keeps answering 404 for an unbound subject without a verified email.
+		OAuthValidationRequest request = new OAuthValidationRequest();
+		request.setAuthenticationCode("some code");
+		request.setProvider(OAuthProvider.SAGE_BIONETWORKS);
+		request.setRedirectUrl("http://127.0.0.1:3000/?provider=SAGE_BIONETWORKS");
+		when(mockOAuthManager.validateUserWithProvider(request.getProvider(), request.getAuthenticationCode(), request.getRedirectUrl()))
+				.thenReturn(loginServiceUser(false));
+		when(mockUserManager.lookupOidcBindingBySubject(OAuthProvider.SAGE_BIONETWORKS, LOGIN_SUBJECT)).thenReturn(Optional.empty());
+
+		assertThrows(NotFoundException.class, () -> {
+			// call under test
+			service.validateOAuthAuthenticationCodeAndLogin(request, ISSUER);
+		});
+
+		verify(mockUserManager, never()).bindUserToOidcSubject(any(), any(), any());
+		verifyNoInteractions(mockAuthenticationManager, mockSageBioIdTokenVerifier);
+	}
+
 	@Test
 	public void testBindExternalID() throws NotFoundException{
 		String realmId = "3";

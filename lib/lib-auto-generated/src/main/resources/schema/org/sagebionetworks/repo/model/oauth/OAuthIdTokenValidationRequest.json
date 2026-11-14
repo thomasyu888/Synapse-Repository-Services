@@ -1,0 +1,14 @@
+{
+	"title": "OAuthIdTokenValidationRequest",
+	"description": "Request to sign in with an ID token that the OAuth provider issued to the browser, for providers that sign users in on Synapse's own sign-in page.",
+	"properties": {
+		"provider": {
+			"$ref": "org.sagebionetworks.repo.model.oauth.OAuthProvider",
+			"description": "The OAuth provider that issued the ID token. Only SAGE_BIONETWORKS is supported."
+		},
+		"idToken": {
+			"type": "string",
+			"description": "The OpenID Connect ID token (a signed JWT) the provider issued to its direct sign-in client."
+		}
+	}
+}

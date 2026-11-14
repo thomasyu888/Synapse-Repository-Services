@@ -25,6 +25,7 @@ import org.sagebionetworks.repo.model.auth.TermsOfServiceSignRequest;
 import org.sagebionetworks.repo.model.auth.TermsOfServiceStatus;
 import org.sagebionetworks.repo.model.auth.Username;
 import org.sagebionetworks.repo.model.oauth.OAuthAccountCreationRequest;
+import org.sagebionetworks.repo.model.oauth.OAuthIdTokenValidationRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthProvider;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlRequest;
 import org.sagebionetworks.repo.model.oauth.OAuthUrlResponse;
@@ -315,6 +316,32 @@ public class AuthenticationController {
 			UriComponentsBuilder uriComponentsBuilder)
 			throws Exception {
 		return authenticationService.validateOAuthAuthenticationCodeAndLogin(request, EndpointHelper.getEndpoint(uriComponentsBuilder));
+	}
+
+	/**
+	 * Sign in with an ID token that the SAGE_BIONETWORKS identity provider issued to its direct sign-in client. The
+	 * browser signs the user in with the provider on Synapse's own sign-in page, sending the password to the provider
+	 * and never to Synapse, and hands Synapse the ID token it gets back. Synapse verifies the token itself: its
+	 * signature by one of the provider's published keys, its issuer, that it was issued to the direct sign-in client,
+	 * that it has not expired, and that it is an ID token. It then finds the user as
+	 * <a href="${POST.oauth2.session2}">POST /oauth2/session2</a> does, and returns an access token for that user.
+	 * <p>
+	 * Only the SAGE_BIONETWORKS provider is supported. A token that fails verification gives a status code of 401
+	 * (unauthenticated). If no Synapse user is bound to the token's subject and the provider has not verified the
+	 * user's email, a status code of 403 (forbidden) with the error code EMAIL_NOT_VERIFIED is returned: the user must
+	 * verify the email with the provider, then sign in again. If Synapse cannot match the token to a Synapse user, a
+	 * status code of 404 (not found) is returned.
+	 * </p>
+	 */
+	@RequiredScope({})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.AUTH_OAUTH_2_SESSION_ID_TOKEN, method = RequestMethod.POST)
+	public @ResponseBody
+	LoginResponse loginWithOAuthIdToken(
+			@RequestBody OAuthIdTokenValidationRequest request,
+			UriComponentsBuilder uriComponentsBuilder)
+			throws Exception {
+		return authenticationService.loginWithOAuthIdToken(request, EndpointHelper.getEndpoint(uriComponentsBuilder));
 	}
 
 	/**

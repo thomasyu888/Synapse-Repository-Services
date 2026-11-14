@@ -202,5 +202,37 @@ public class OIDCConfigTest {
 		
 		verify(config).getConfigProperty(OIDCConfig.PROPERTY_USERINFO_ENDPOINT);
 	}
+	
+	@Test
+	public void testGetIssuer() {
+		String propertyValue = "http://127.0.0.1:8180/realms/synapse-id";
+		
+		OIDCConfig config = Mockito.spy(this.config);
+		
+		doReturn(propertyValue).when(config).getConfigProperty(any());
+		
+		// Call under test
+		String result = config.getIssuer();
+		
+		assertEquals(propertyValue, result);
+		
+		verify(config).getConfigProperty(OIDCConfig.PROPERTY_ISSUER);
+	}
+	
+	@Test
+	public void testGetJwksUri() {
+		String propertyValue = "http://keycloak:8080/realms/synapse-id/protocol/openid-connect/certs";
+		
+		OIDCConfig config = Mockito.spy(this.config);
+		
+		doReturn(propertyValue).when(config).getConfigProperty(any());
+		
+		// Call under test
+		String result = config.getJwksUri();
+		
+		assertEquals(propertyValue, result);
+		
+		verify(config).getConfigProperty(OIDCConfig.PROPERTY_JWKS_URI);
+	}
 
 }

@@ -13,6 +13,8 @@ public class OIDCConfig {
 	static final String PROPERTY_AUTH_ENDPOINT = "authorization_endpoint";
 	static final String PROPERTY_TOKEN_ENDPOINT = "token_endpoint";
 	static final String PROPERTY_USERINFO_ENDPOINT = "userinfo_endpoint";
+	static final String PROPERTY_ISSUER = "issuer";
+	static final String PROPERTY_JWKS_URI = "jwks_uri";
 
 	private SimpleHttpClient httpClient;
 	private String uri;
@@ -33,6 +35,14 @@ public class OIDCConfig {
 
 	public String getUserInfoEndpoint() {
 		return getConfigProperty(PROPERTY_USERINFO_ENDPOINT);
+	}
+
+	public String getIssuer() {
+		return getConfigProperty(PROPERTY_ISSUER);
+	}
+
+	public String getJwksUri() {
+		return getConfigProperty(PROPERTY_JWKS_URI);
 	}
 
 	String getConfigProperty(String propertyName) {
