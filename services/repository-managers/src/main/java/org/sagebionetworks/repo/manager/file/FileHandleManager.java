@@ -281,6 +281,18 @@ public interface FileHandleManager {
 			S3FileHandle fileHandle);
 
 	/**
+	 * Registers an object in a {@link org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting} for
+	 * another user, as {@link #createExternalS3FileHandle(UserInfo, S3FileHandle)} would for that user: the key must
+	 * be under the creator's own prefix, the object is checked with GetObjectAttributes only, and the file handle's
+	 * createdBy is the creator. Only an administrator may call it, and only for user-signed storage: it moves files
+	 * that are already Synapse's (legacy files) into a project's own bucket without changing who created them.
+	 * 
+	 * @param adminInfo   an administrator
+	 * @param creatorInfo the user who created the file being moved
+	 */
+	S3FileHandle createUserSignedS3FileHandleForCreator(UserInfo adminInfo, UserInfo creatorInfo, S3FileHandle fileHandle);
+
+	/**
 	 *
 	 * @param userInfo
 	 * @param fileHandle

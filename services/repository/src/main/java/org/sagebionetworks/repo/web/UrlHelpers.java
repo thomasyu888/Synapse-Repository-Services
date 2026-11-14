@@ -1362,6 +1362,12 @@ public class UrlHelpers {
 	 * Obtains the access token of a user with the given id to be used as a bearer token (e.g. during integration tests)
 	 */
 	public static final String ADMIN_USER_TOKEN = ADMIN_USER + ID + "/token";
+
+	/**
+	 * Registers a file in a user-signed storage location for another user (moving legacy files into a project's own
+	 * bucket)
+	 */
+	public static final String ADMIN_EXTERNAL_FILE_HANDLE_S3_USER_SIGNED = ADMIN + EXTERNAL_FILE_HANDLE_S3 + "/userSigned";
 	
 	/**
 	 * Admin endpoint to remove 2FA from a user, used to recover an account when the user has lost their authenticator and password.

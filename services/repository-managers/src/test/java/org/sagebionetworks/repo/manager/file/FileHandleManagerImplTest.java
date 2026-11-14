@@ -3805,4 +3805,84 @@ public class FileHandleManagerImplTest {
 		expectedFileEvent.setSessionId(user.getContext().getSessionId());
 		return expectedFileEvent;
 	}
+
+	// An administrator registers a user-signed file for its original creator (moving legacy files into a project's bucket).
+
+	@Test
+	public void testCreateUserSignedS3FileHandleForCreator() {
+		useProjectBuckets();
+		UserInfo admin = new UserInfo(true, 1L, DEFAULT_REALM_ID);
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+		when(mockUserSignedS3Client.getObjectSize("sandbox-project-123", userSignedFileHandle.getKey())).thenReturn(fileSize);
+		when(mockIdGenerator.generateNewId(IdType.FILE_IDS)).thenReturn(4444L);
+		when(mockFileHandleDao.createFile(any())).then(returnsFirstArg());
+
+		// call under test
+		S3FileHandle result = manager.createUserSignedS3FileHandleForCreator(admin, mockUser, userSignedFileHandle);
+
+		assertEquals("4444", result.getId());
+		// The creator, not the administrator.
+		assertEquals(mockUser.getId().toString(), result.getCreatedBy());
+		assertEquals("sandbox-project-123", result.getBucketName());
+		assertEquals(fileSize, result.getContentSize());
+		assertEquals(md5, result.getContentMd5());
+		verify(mockFileHandleDao).createFile(userSignedFileHandle);
+		verifyNoInteractions(mockS3Client);
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleForCreatorNotAdmin() {
+		useProjectBuckets();
+
+		assertThrows(UnauthorizedException.class, () -> {
+			// call under test: the creator themself, or any other user, is not an administrator
+			manager.createUserSignedS3FileHandleForCreator(mockUser, mockUser, userSignedFileHandle);
+		});
+
+		verifyNoInteractions(mockStorageLocationDao, mockUserSignedS3Client, mockFileHandleDao);
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleForCreatorOnlyUserSignedStorage() {
+		UserInfo admin = new UserInfo(true, 1L, DEFAULT_REALM_ID);
+		externals3FileHandle.setCreatedBy(mockUser.getId().toString());
+		when(mockStorageLocationDao.get(externals3FileHandle.getStorageLocationId())).thenReturn(externalS3StorageLocationSetting);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createUserSignedS3FileHandleForCreator(admin, mockUser, externals3FileHandle);
+		}).getMessage();
+
+		assertTrue(message.contains("only user-signed files may be registered for another user"), message);
+		verify(mockFileHandleDao, never()).createFile(any());
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleForCreatorKeyOutsideTheCreatorsPrefix() {
+		useProjectBuckets();
+		UserInfo admin = new UserInfo(true, 1L, DEFAULT_REALM_ID);
+		userSignedFileHandle.setKey("1/uuid/data.csv");
+		when(mockStorageLocationDao.get(userSignedStorageLocationId)).thenReturn(userSignedStorageLocationSetting);
+
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			manager.createUserSignedS3FileHandleForCreator(admin, mockUser, userSignedFileHandle);
+		}).getMessage();
+
+		assertEquals("The key for UserSignedS3StorageLocationSetting.id=7777 must start with 987/ but was: 1/uuid/data.csv", message);
+		verifyNoInteractions(mockUserSignedS3Client);
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleForCreatorAnonymousOrNoMd5() {
+		useProjectBuckets();
+		UserInfo admin = new UserInfo(true, 1L, DEFAULT_REALM_ID);
+
+		assertThrows(IllegalArgumentException.class, () -> manager.createUserSignedS3FileHandleForCreator(admin, anonymousUser,
+				userSignedFileHandle));
+		userSignedFileHandle.setContentMd5(null);
+		assertThrows(IllegalArgumentException.class, () -> manager.createUserSignedS3FileHandleForCreator(admin, mockUser,
+				userSignedFileHandle));
+		verifyNoInteractions(mockStorageLocationDao, mockFileHandleDao);
+	}
 }

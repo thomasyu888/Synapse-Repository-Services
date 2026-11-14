@@ -10,6 +10,7 @@ import org.sagebionetworks.repo.model.UnauthorizedException;
 import org.sagebionetworks.repo.model.admin.ExpireQuarantinedEmailRequest;
 import org.sagebionetworks.repo.model.auth.IdentityProviderName;
 import org.sagebionetworks.repo.model.auth.LoginResponse;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.auth.NewIntegrationTestUser;
 import org.sagebionetworks.repo.model.auth.Realm;
 import org.sagebionetworks.repo.model.feature.Feature;
@@ -167,6 +168,14 @@ public interface AdministrationService {
 	 * @return
 	 */
 	LoginResponse getUserAccessToken(Long userId, Long targetUserId, IdentityProviderName identityProviderName);
+
+	/**
+	 * Registers an object in a user-signed storage location for the user named in the file handle's createdBy, as if
+	 * that user had called POST /externalFileHandle/s3: for moving legacy files into a project's own bucket.
+	 * 
+	 * @param userId must be an administrator
+	 */
+	S3FileHandle createUserSignedS3FileHandle(Long userId, S3FileHandle fileHandle);
 
 	/**
 	 * Update the expiration of a quarantined email address to the current time, effectively removing it from the quarantine list

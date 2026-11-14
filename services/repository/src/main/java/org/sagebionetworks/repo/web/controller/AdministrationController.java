@@ -25,6 +25,7 @@ import org.sagebionetworks.repo.model.auth.NewIntegrationTestUser;
 import org.sagebionetworks.repo.model.auth.Realm;
 import org.sagebionetworks.repo.model.feature.Feature;
 import org.sagebionetworks.repo.model.feature.FeatureStatus;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.message.ChangeMessages;
 import org.sagebionetworks.repo.model.message.FireMessagesResult;
 import org.sagebionetworks.repo.model.message.PublishResults;
@@ -393,6 +394,26 @@ public class AdministrationController {
 		return serviceProvider.getAdministrationService().getUserAccessToken(userId, targetUserId, identityProviderName);
 	}
 	
+	/**
+	 * Registers an object in a <a href="${org.sagebionetworks.repo.model.project.UserSignedS3StorageLocationSetting}">
+	 * UserSignedS3StorageLocationSetting</a> for the user named in the file handle's createdBy, as if that user had
+	 * called POST /externalFileHandle/s3: the key must be under the user's own prefix, the object is checked with
+	 * GetObjectAttributes, and createdBy stays that user. It moves files that are already Synapse's into a project's
+	 * own bucket (legacy-storage migration). Only for administrators, and only for user-signed storage.
+	 * 
+	 * @param userId
+	 * @param fileHandle The S3FileHandle to create, with createdBy the original creator
+	 * @return
+	 */
+	@RequiredScope({view,modify})
+	@ResponseStatus(HttpStatus.OK)
+	@RequestMapping(value = UrlHelpers.ADMIN_EXTERNAL_FILE_HANDLE_S3_USER_SIGNED, method = RequestMethod.POST)
+	public @ResponseBody S3FileHandle createUserSignedS3FileHandle(
+			@RequestParam(value = AuthorizationConstants.USER_ID_PARAM) Long userId,
+			@RequestBody S3FileHandle fileHandle) {
+		return serviceProvider.getAdministrationService().createUserSignedS3FileHandle(userId, fileHandle);
+	}
+
 	/**
 	 * Removes an email address from the quarantine list
 	 * 

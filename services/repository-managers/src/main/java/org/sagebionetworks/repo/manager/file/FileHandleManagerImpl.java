@@ -1200,6 +1200,39 @@ public class FileHandleManagerImpl implements FileHandleManager {
 		return (S3FileHandle) fileHandleDao.createFile(fileHandle);
 	}
 
+	@Override
+	public S3FileHandle createUserSignedS3FileHandleForCreator(UserInfo adminInfo, UserInfo creatorInfo,
+			S3FileHandle fileHandle) {
+		ValidateArgument.required(adminInfo, "adminInfo");
+		if (!adminInfo.isAdmin()) {
+			throw new UnauthorizedException("Only an administrator may register a file for another user.");
+		}
+		ValidateArgument.required(creatorInfo, "creatorInfo");
+		if (creatorInfo.isUserAnonymous()) {
+			throw new IllegalArgumentException("A file cannot be registered for the anonymous user.");
+		}
+		ValidateArgument.required(fileHandle, "fileHandle");
+		ValidateArgument.required(fileHandle.getStorageLocationId(), "FileHandle.storageLocationId");
+		ValidateArgument.requiredNotEmpty(fileHandle.getBucketName(), "FileHandle.bucket");
+		ValidateArgument.requiredNotEmpty(fileHandle.getKey(), "FileHandle.key");
+		ValidateArgument.requiredNotEmpty(fileHandle.getContentMd5(), "FileHandle.contentMd5");
+		if (!MD5ChecksumHelper.isValidMd5Digest(fileHandle.getContentMd5())) {
+			throw new IllegalArgumentException("The content MD5 digest must be a valid hexadecimal string of length 32.");
+		}
+		if (fileHandle.getFileName() == null) {
+			fileHandle.setFileName(NOT_SET);
+		}
+		if (fileHandle.getContentType() == null) {
+			fileHandle.setContentType(NOT_SET);
+		}
+		StorageLocationSetting sls = storageLocationDAO.get(fileHandle.getStorageLocationId());
+		if (!(sls instanceof UserSignedS3StorageLocationSetting)) {
+			throw new IllegalArgumentException("StorageLocationSetting.id=" + fileHandle.getStorageLocationId() + " is not a "
+					+ UserSignedS3StorageLocationSetting.class.getName() + ": only user-signed files may be registered for another user.");
+		}
+		return createUserSignedS3FileHandle(creatorInfo, fileHandle, (UserSignedS3StorageLocationSetting) sls);
+	}
+
 	/**
 	 * Registers an object that the user uploaded with their own broker credentials. Any user may register objects
 	 * under their own prefix: the broker only lets a user write under {userId}/ in a project's own bucket (or

@@ -10,6 +10,7 @@ import org.sagebionetworks.repo.manager.RealmManager;
 import org.sagebionetworks.repo.manager.SemaphoreManager;
 import org.sagebionetworks.repo.manager.UserManager;
 import org.sagebionetworks.repo.manager.authentication.TwoFactorAuthManager;
+import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.doi.DoiAdminManager;
 import org.sagebionetworks.repo.manager.feature.FeatureManager;
 import org.sagebionetworks.repo.manager.grid.GridManager;
@@ -33,6 +34,7 @@ import org.sagebionetworks.repo.model.dbo.dao.DBOChangeDAO;
 import org.sagebionetworks.repo.model.dbo.ses.EmailQuarantineDao;
 import org.sagebionetworks.repo.model.dbo.verification.VerificationDAO;
 import org.sagebionetworks.repo.model.entity.IdAndVersion;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
 import org.sagebionetworks.repo.model.feature.Feature;
 import org.sagebionetworks.repo.model.feature.FeatureStatus;
 import org.sagebionetworks.repo.model.message.ChangeMessages;
@@ -59,6 +61,9 @@ public class AdministrationServiceImpl implements AdministrationService  {
 	
 	@Autowired
 	private UserManager userManager;
+
+	@Autowired
+	private FileHandleManager fileHandleManager;
 	
 	@Autowired
 	private AuthenticationManager authManager;
@@ -267,6 +272,21 @@ public class AdministrationServiceImpl implements AdministrationService  {
 		return featureManager.setFeatureStatus(user, feature, status);
 	};
 	
+	@Override
+	public S3FileHandle createUserSignedS3FileHandle(Long userId, S3FileHandle fileHandle) {
+		UserInfo adminInfo = adminCheck(userId);
+		ValidateArgument.required(fileHandle, "fileHandle");
+		ValidateArgument.requiredNotBlank(fileHandle.getCreatedBy(), "FileHandle.createdBy");
+		long creatorId;
+		try {
+			creatorId = Long.parseLong(fileHandle.getCreatedBy());
+		} catch (NumberFormatException e) {
+			throw new IllegalArgumentException("FileHandle.createdBy must be a user id: " + fileHandle.getCreatedBy());
+		}
+		UserInfo creatorInfo = userManager.getUserInfo(creatorId);
+		return fileHandleManager.createUserSignedS3FileHandleForCreator(adminInfo, creatorInfo, fileHandle);
+	}
+
 	@Override
 	public LoginResponse getUserAccessToken(Long userId, Long targetUserId, IdentityProviderName identityProviderName) {
 		ValidateArgument.required(targetUserId, "The targetUserId");

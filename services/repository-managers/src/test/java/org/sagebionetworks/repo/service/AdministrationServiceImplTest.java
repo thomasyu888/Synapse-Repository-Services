@@ -21,6 +21,8 @@ import org.sagebionetworks.ids.IdGenerator;
 import org.sagebionetworks.repo.manager.AuthenticationManager;
 import org.sagebionetworks.repo.manager.RealmManager;
 import org.sagebionetworks.repo.manager.UserManager;
+import org.sagebionetworks.repo.model.file.S3FileHandle;
+import org.sagebionetworks.repo.manager.file.FileHandleManager;
 import org.sagebionetworks.repo.manager.message.MessageSyndication;
 import org.sagebionetworks.repo.manager.password.InvalidPasswordException;
 import org.sagebionetworks.repo.manager.password.PasswordValidator;
@@ -71,6 +73,8 @@ public class AdministrationServiceImplTest {
 	private EmailQuarantineDao mockEmailQuarantineDao;
 	@Mock
 	private RealmManager mockRealmManager;
+	@Mock
+	private FileHandleManager mockFileHandleManager;
 
 	@InjectMocks
 	private AdministrationServiceImpl adminService;
@@ -345,5 +349,41 @@ public class AdministrationServiceImplTest {
 		String realmId = "testRealmId";
 		adminService.deleteRealm(adminUserId, realmId);
 		verify(mockRealmManager).deleteRealm(admin, realmId);
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandle() {
+		Long creatorId = 3350001L;
+		UserInfo creator = new UserInfo(false, creatorId, AuthorizationConstants.DEFAULT_REALM_ID);
+		S3FileHandle handle = new S3FileHandle();
+		handle.setCreatedBy(creatorId.toString());
+		S3FileHandle created = new S3FileHandle();
+		when(mockUserManager.getUserInfo(adminUserId)).thenReturn(admin);
+		when(mockUserManager.getUserInfo(creatorId)).thenReturn(creator);
+		when(mockFileHandleManager.createUserSignedS3FileHandleForCreator(admin, creator, handle)).thenReturn(created);
+
+		// call under test
+		assertEquals(created, adminService.createUserSignedS3FileHandle(adminUserId, handle));
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleNotAdmin() {
+		when(mockUserManager.getUserInfo(nonAdminUserId)).thenReturn(nonAdmin);
+		S3FileHandle handle = new S3FileHandle();
+		handle.setCreatedBy(nonAdminUserId.toString());
+
+		assertThrows(UnauthorizedException.class, () -> adminService.createUserSignedS3FileHandle(nonAdminUserId, handle));
+		verifyNoMoreInteractions(mockFileHandleManager);
+	}
+
+	@Test
+	public void testCreateUserSignedS3FileHandleNeedsTheCreator() {
+		when(mockUserManager.getUserInfo(adminUserId)).thenReturn(admin);
+		S3FileHandle handle = new S3FileHandle();
+
+		assertThrows(IllegalArgumentException.class, () -> adminService.createUserSignedS3FileHandle(adminUserId, handle));
+		handle.setCreatedBy("syn123");
+		assertThrows(IllegalArgumentException.class, () -> adminService.createUserSignedS3FileHandle(adminUserId, handle));
+		verifyNoMoreInteractions(mockFileHandleManager);
 	}
 }
