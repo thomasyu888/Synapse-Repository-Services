@@ -23,6 +23,13 @@ import org.sagebionetworks.identity.synapse.HttpSynapseClient;
  * {@code BROKER_BACKEND_PRINCIPAL_ARNS} (the Synapse backend, which may only check objects; default: the account root,
  * as LocalStack's default credentials are) and {@code BROKER_PRINCIPAL_ARN_PATTERNS} (the broker itself; default:
  * its principal). {@code BROKER_ALLOWED_BUCKETS} lists partner buckets only.
+ * <p>
+ * Moving a project's legacy files into its bucket (docs/legacy-storage-migration.md in synapse-in-a-box) runs as a
+ * migration principal, never the backend or the broker: {@code BROKER_MIGRATION_PRINCIPAL_ARN_PATTERNS} (default: the
+ * role {@code synapse-migration} of the user-data role's account) and the SourceIdentity its sessions must carry,
+ * {@code BROKER_MIGRATION_SOURCE_IDENTITY} (default {@code synapse-migration}; {@code none} for a principal that
+ * cannot set one, such as S3 Batch Operations). A project's bucket and key admit it only while the broker holds that
+ * project's migration window open. Neither comes from a request.
  */
 public record BrokerConfig(
 		String issuer,
@@ -46,6 +53,8 @@ public record BrokerConfig(
 		List<String> userDataRoleArnPatterns,
 		List<String> backendPrincipalArns,
 		List<String> brokerPrincipalArnPatterns,
+		List<String> migrationPrincipalArnPatterns,
+		String migrationSourceIdentity,
 		String stack,
 		boolean s3RequireTls,
 		Set<String> allowedBuckets,
@@ -56,6 +65,10 @@ public record BrokerConfig(
 		String dbPassword,
 		String adminPassword,
 		Set<String> corsOrigins) {
+
+	/** The sandbox's migration role, and the SourceIdentity its sessions carry. */
+	public static final String MIGRATION_ROLE_NAME = "synapse-migration";
+	public static final String MIGRATION_SOURCE_IDENTITY = "synapse-migration";
 
 	public static BrokerConfig fromEnvironment() {
 		return fromMap(System.getenv());
@@ -92,6 +105,9 @@ public record BrokerConfig(
 				e.list("BROKER_USER_DATA_ROLE_ARN_PATTERNS", roleArn),
 				e.list("BROKER_BACKEND_PRINCIPAL_ARNS", "arn:aws:iam::" + accountOf(roleArn) + ":root"),
 				e.list("BROKER_PRINCIPAL_ARN_PATTERNS", brokerArn),
+				e.list("BROKER_MIGRATION_PRINCIPAL_ARN_PATTERNS",
+						"arn:aws:iam::" + accountOf(roleArn) + ":role/" + MIGRATION_ROLE_NAME),
+				noneToNull(e.get("BROKER_MIGRATION_SOURCE_IDENTITY", MIGRATION_SOURCE_IDENTITY)),
 				e.get("BROKER_STACK", "sandbox"),
 				// Plain-HTTP S3 (the sandbox's emulator) cannot require TLS.
 				Boolean.parseBoolean(e.get("BROKER_S3_REQUIRE_TLS",
@@ -104,6 +120,10 @@ public record BrokerConfig(
 				e.get("BROKER_DB_PASSWORD", ""),
 				e.required("BROKER_ADMIN_PASSWORD"),
 				e.set("BROKER_CORS_ORIGINS", "http://127.0.0.1:8888"));
+	}
+
+	private static String noneToNull(String v) {
+		return v == null || v.equalsIgnoreCase("none") ? null : v;
 	}
 
 	/** The account id of an IAM ARN. */

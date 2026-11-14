@@ -21,7 +21,7 @@ public class SchemaInitializer {
 	private static final Logger LOG = System.getLogger(SchemaInitializer.class.getName());
 
 	public static final List<String> DDL_FILES = List.of("schema/Binding-ddl.sql", "schema/Audit-ddl.sql",
-			"schema/Audit-events.sql");
+			"schema/Audit-events.sql", "schema/MigrationWindow-ddl.sql");
 
 	private final JdbcTemplate jdbc;
 	private final int maxAttempts;

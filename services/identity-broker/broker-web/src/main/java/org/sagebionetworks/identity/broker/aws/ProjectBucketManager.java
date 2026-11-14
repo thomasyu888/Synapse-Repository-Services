@@ -53,7 +53,8 @@ import software.amazon.awssdk.services.s3.model.Tagging;
  * <li>CORS for the web client's origins, exposing ETag for multipart uploads;</li>
  * <li>a lifecycle rule that aborts multipart uploads left incomplete;</li>
  * <li>tags {@value #TAG_PROJECT} and {@value #TAG_STACK};</li>
- * <li>the policy of {@link BucketPolicyFactory}.</li>
+ * <li>the policy of {@link BucketPolicyFactory}, which admits the migration principal while the project's migration
+ * window is open ({@link #applyPolicy(String)} writes it again when the window opens or closes).</li>
  * </ul>
  * Creating is idempotent and safe to race: a bucket that already exists, or that another request creates first, is
  * set up again with the same settings.
@@ -85,9 +86,15 @@ public class ProjectBucketManager {
 	private final List<String> corsOrigins;
 	private final BucketPolicyFactory.Principals principals;
 	private final boolean requireTls;
+	private final BucketPolicyFactory.MigrationAccess migration;
+	private final MigrationWindows windows;
 	private final Map<String, String> ready = new ConcurrentHashMap<>();
 
 	public ProjectBucketManager(S3Client s3, BrokerConfig config) {
+		this(s3, config, MigrationWindows.NONE);
+	}
+
+	public ProjectBucketManager(S3Client s3, BrokerConfig config, MigrationWindows windows) {
 		this.s3 = s3;
 		this.template = config.projectBucketTemplate();
 		this.region = config.region();
@@ -96,6 +103,29 @@ public class ProjectBucketManager {
 		this.principals = new BucketPolicyFactory.Principals(config.userDataRoleArnPatterns(),
 				config.backendPrincipalArns(), config.brokerPrincipalArnPatterns());
 		this.requireTls = config.s3RequireTls();
+		this.migration = new BucketPolicyFactory.MigrationAccess(config.migrationPrincipalArnPatterns(),
+				config.migrationSourceIdentity());
+		this.windows = windows;
+	}
+
+	/**
+	 * Writes the project's bucket policy again, with the migration principal if the project's migration window is
+	 * open now and without it otherwise. The bucket must exist ({@link #ensureProjectBucket(String, String)}).
+	 *
+	 * @return the policy written
+	 * @throws ProjectBucketException naming the S3 call that failed
+	 */
+	public String applyPolicy(String projectId) {
+		String name = bucketName(projectId);
+		String policy = policy(name, projectId);
+		call(name, "PutBucketPolicy", () -> s3.putBucketPolicy(PutBucketPolicyRequest.builder().bucket(name)
+				.policy(policy).build()));
+		return policy;
+	}
+
+	private String policy(String name, String projectId) {
+		return BucketPolicyFactory.build(name, projectId, principals, requireTls,
+				windows.isOpen(projectId) ? migration : null);
 	}
 
 	/**
@@ -214,7 +244,7 @@ public class ProjectBucketManager {
 				.tagging(Tagging.builder().tagSet(Tag.builder().key(TAG_PROJECT).value(projectId).build(),
 						Tag.builder().key(TAG_STACK).value(stack).build()).build())
 				.build()));
-		String policy = BucketPolicyFactory.build(name, projectId, principals, requireTls);
+		String policy = policy(name, projectId);
 		call(name, "PutBucketPolicy", () -> s3.putBucketPolicy(PutBucketPolicyRequest.builder().bucket(name)
 				.policy(policy).build()));
 	}

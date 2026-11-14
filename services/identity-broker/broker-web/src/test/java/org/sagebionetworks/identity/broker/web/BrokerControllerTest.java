@@ -7,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -30,6 +31,7 @@ import org.sagebionetworks.identity.broker.service.BrokerException;
 import org.sagebionetworks.identity.broker.service.CredentialRequest;
 import org.sagebionetworks.identity.broker.service.CredentialResponse;
 import org.sagebionetworks.identity.broker.service.CredentialService;
+import org.sagebionetworks.identity.broker.service.MigrationWindowService;
 import org.sagebionetworks.identity.jwt.LoginTokenException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -44,6 +46,7 @@ public class BrokerControllerTest {
 
 	static CredentialService credentials = mock(CredentialService.class);
 	static AdminService admin = mock(AdminService.class);
+	static MigrationWindowService windows = mock(MigrationWindowService.class);
 	static AnnotationConfigWebApplicationContext context;
 	MockMvc mvc;
 
@@ -62,6 +65,11 @@ public class BrokerControllerTest {
 		@Bean
 		AdminService adminService() {
 			return admin;
+		}
+
+		@Bean
+		MigrationWindowService migrationWindowService() {
+			return windows;
 		}
 
 		@Bean
@@ -85,7 +93,7 @@ public class BrokerControllerTest {
 
 	@BeforeEach
 	public void before() {
-		reset(credentials, admin);
+		reset(credentials, admin, windows);
 		mvc = MockMvcBuilders.webAppContextSetup(context).build();
 	}
 
@@ -191,5 +199,64 @@ public class BrokerControllerTest {
 				.andExpect(status().isCreated())
 				.andExpect(jsonPath("$.loginSub").value("kc-1"))
 				.andExpect(jsonPath("$.createdOn").value("1970-01-01T00:00:00Z"));
+	}
+
+	// The migration window (MigrationController): in this class, since component scanning of the web package would
+	// mix another test class's mocks into this context.
+
+	static final MigrationWindowService.WindowView OPEN = new MigrationWindowService.WindowView("100",
+			"sandbox-project-100", "arn:aws:kms:us-east-1:000000000000:key/k-100", true, "2026-11-14T12:00:00.000Z",
+			List.of("arn:aws:iam::000000000000:role/synapse-migration"), "synapse-migration");
+
+	@Test
+	public void testOpenMigrationWindow() throws Exception {
+		when(windows.open("100")).thenReturn(OPEN);
+
+		mvc.perform(post("/admin/migration/100/window").header("Authorization", ADMIN))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.bucket").value("sandbox-project-100"))
+				.andExpect(jsonPath("$.kmsKeyArn").value("arn:aws:kms:us-east-1:000000000000:key/k-100"))
+				.andExpect(jsonPath("$.open").value(true))
+				.andExpect(jsonPath("$.principalArnPatterns[0]").value("arn:aws:iam::000000000000:role/synapse-migration"))
+				.andExpect(jsonPath("$.sourceIdentity").value("synapse-migration"));
+	}
+
+	@Test
+	public void testCloseMigrationWindow() throws Exception {
+		when(windows.close("100")).thenReturn(new MigrationWindowService.WindowView("100", "sandbox-project-100", null,
+				false, null, List.of(), null));
+
+		mvc.perform(delete("/admin/migration/100/window").header("Authorization", ADMIN))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.open").value(false));
+	}
+
+	@Test
+	public void testGetMigrationWindow() throws Exception {
+		when(windows.get("100")).thenReturn(OPEN);
+
+		mvc.perform(get("/admin/migration/100/window").header("Authorization", ADMIN))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.openedOn").value("2026-11-14T12:00:00.000Z"));
+	}
+
+	@Test
+	public void testMigrationWindowRefusalBody() throws Exception {
+		when(windows.open("syn100")).thenThrow(BrokerException.badRequest(BrokerException.INVALID_REQUEST, "numeric"));
+
+		mvc.perform(post("/admin/migration/syn100/window").header("Authorization", ADMIN))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+	}
+
+	@Test
+	public void testMigrationWindowNeedsBrokerAdmin() throws Exception {
+		mvc.perform(post("/admin/migration/100/window")).andExpect(status().isUnauthorized());
+		mvc.perform(delete("/admin/migration/100/window").header("Authorization", "Bearer x"))
+				.andExpect(status().isUnauthorized());
+		mvc.perform(get("/admin/migration/100/window").header("Authorization",
+				"Basic " + java.util.Base64.getEncoder().encodeToString("broker-admin:wrong".getBytes())))
+				.andExpect(status().isUnauthorized());
+		verifyNoInteractions(windows);
 	}
 }

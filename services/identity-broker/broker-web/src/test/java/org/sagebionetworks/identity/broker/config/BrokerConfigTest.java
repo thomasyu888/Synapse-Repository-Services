@@ -36,6 +36,20 @@ public class BrokerConfigTest {
 		// The emulator is plain HTTP.
 		assertFalse(c.s3RequireTls());
 		assertEquals(Set.of("partner-bucket"), c.allowedBuckets());
+		// The legacy-storage migration's principal, admitted only while a project's window is open.
+		assertEquals(List.of("arn:aws:iam::000000000000:role/synapse-migration"), c.migrationPrincipalArnPatterns());
+		assertEquals("synapse-migration", c.migrationSourceIdentity());
+	}
+
+	@Test
+	public void testMigrationPrincipalSettings() {
+		Map<String, String> env = TestConfigs.env();
+		env.put("BROKER_MIGRATION_PRINCIPAL_ARN_PATTERNS", "arn:aws:iam::123456789012:role/prod-*-synapse-migration");
+		env.put("BROKER_MIGRATION_SOURCE_IDENTITY", "none");
+		BrokerConfig c = BrokerConfig.fromMap(env);
+		assertEquals(List.of("arn:aws:iam::123456789012:role/prod-*-synapse-migration"), c.migrationPrincipalArnPatterns());
+		// S3 Batch Operations sets no SourceIdentity.
+		assertEquals(null, c.migrationSourceIdentity());
 	}
 
 	@Test

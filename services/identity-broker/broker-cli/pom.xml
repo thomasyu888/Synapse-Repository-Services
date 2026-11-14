@@ -9,8 +9,9 @@
 	</parent>
 
 	<!-- Operator tools, one fat jar: SnapshotExport (reads Synapse's MySQL
-		read-only) and SnapshotImport (creates login-service users, posts broker
-		bindings). -->
+		read-only), SnapshotImport (creates login-service users, posts broker
+		bindings) and ProjectStorageMigration (moves a project's legacy files into
+		its own bucket, as the migration principal). -->
 	<artifactId>identity-broker-cli</artifactId>
 	<name>identity-broker-cli</name>
 	<packaging>jar</packaging>
@@ -23,6 +24,39 @@
 		<dependency>
 			<groupId>com.mysql</groupId>
 			<artifactId>mysql-connector-j</artifactId>
+		</dependency>
+		<!-- ProjectStorageMigration's S3 calls, as the migration principal (STS AssumeRole with its SourceIdentity);
+			versions from the root BOM, as in broker-web -->
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>sts</artifactId>
+			<exclusions>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>apache-client</artifactId>
+		</dependency>
+		<!-- A provider for the AWS SDK's SLF4J logging (java.util.logging, as in broker-web), so it does not warn -->
+		<dependency>
+			<groupId>org.slf4j</groupId>
+			<artifactId>slf4j-jdk14</artifactId>
+			<version>${slf4j.version}</version>
+			<scope>runtime</scope>
 		</dependency>
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>

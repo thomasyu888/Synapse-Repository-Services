@@ -92,11 +92,47 @@ public class AdminServiceTest {
 
 	@Test
 	public void testOperatorAuditOnlyOperatorEvents() {
-		AuditEntry e = admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATED", "kc-1", "3350001", "PASSWORD_MIGRATED", null));
+		AuditEntry e = admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATED", "kc-1", "3350001", "PASSWORD_MIGRATED",
+				null, null, null, null));
 		assertEquals("MIGRATED", e.event());
 		// An admin cannot forge credential grants into the log.
-		assertThrows(BrokerException.class,
-				() -> admin.appendOperatorAudit(new AdminService.AuditRequest("CREDENTIALS", "kc-1", "1", null, null)));
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("CREDENTIALS", "kc-1",
+				"1", null, null, null, null, null)));
+		// Only the broker opens and closes a migration window.
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_WINDOW",
+				null, null, "OPENED", null, "100", "syn100", null)));
+	}
+
+
+	static final String SESSION = "arn:aws:sts::000000000000:assumed-role/synapse-migration/migration-p100";
+
+	@Test
+	public void testOperatorAuditMigrationStep() {
+		// call under test
+		AuditEntry e = admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_COPY", null, null,
+				"COPIED 2 objects, 120 bytes, to s3://sandbox-project-100", SHA, "100", "syn100", SESSION));
+
+		assertEquals("MIGRATION_COPY", e.event());
+		assertEquals("100", e.projectId());
+		assertEquals("syn100", e.entityId());
+		assertEquals(SHA, e.snapshotSha256());
+		assertEquals(SESSION, e.sessionArn());
+		assertEquals("COPIED 2 objects, 120 bytes, to s3://sandbox-project-100", e.outcome());
+	}
+
+	@Test
+	public void testOperatorAuditMigrationStepValidation() {
+		// A migration step names its project.
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_INDEX",
+				null, null, "INDEXED", SHA, null, null, null)));
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_INDEX",
+				null, null, "INDEXED", SHA, "syn100", null, null)));
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_INDEX",
+				null, null, "INDEXED", SHA, "100", "100", null)));
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_COPY",
+				null, null, "COPIED", SHA, "100", "syn100", "not an arn")));
+		assertThrows(BrokerException.class, () -> admin.appendOperatorAudit(new AdminService.AuditRequest("MIGRATION_COPY",
+				null, null, "COPIED", "XYZ", "100", "syn100", SESSION)));
 	}
 
 	@Test

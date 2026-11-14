@@ -76,4 +76,58 @@ public class BucketPolicyFactoryTest {
 		assertEquals(6, p.get("Statement").size());
 		assertNull(statement(p, "RestrictToTLSRequestsOnly"));
 	}
+
+	static final String MIGRATION = "arn:aws:iam::123456789012:role/prod-*-synapse-migration";
+
+	@Test
+	public void testBuildWithoutMigrationWindow() throws Exception {
+		// call under test
+		JsonNode p = parse(BucketPolicyFactory.build("synapse-prod-project-100", "100", PRINCIPALS, true, null));
+
+		assertNull(statement(p, "MigrationCopiesInOnly"));
+		assertNull(statement(p, "MigrationNeedsItsSourceIdentity"));
+		assertEquals(List.of(ROLE, WORKERS, REPO, BROKER), texts(statement(p, "OnlyProjectSessionsTheBackendAndTheBroker")
+				.get("Condition").get("ArnNotLike").get("aws:PrincipalArn")));
+	}
+
+	@Test
+	public void testBuildWithMigrationWindow() throws Exception {
+		BucketPolicyFactory.MigrationAccess migration = new BucketPolicyFactory.MigrationAccess(List.of(MIGRATION),
+				"synapse-migration");
+
+		// call under test
+		JsonNode p = parse(BucketPolicyFactory.build("synapse-prod-project-100", "100", PRINCIPALS, true, migration));
+
+		assertEquals(9, p.get("Statement").size());
+		p.get("Statement").forEach(s -> assertEquals("Deny", s.get("Effect").asText()));
+		// The migration principal is let through the first statement...
+		assertEquals(List.of(ROLE, WORKERS, REPO, BROKER, MIGRATION), texts(statement(p, "OnlyProjectSessionsTheBackendAndTheBroker")
+				.get("Condition").get("ArnNotLike").get("aws:PrincipalArn")));
+		// ...to copy in, tag and read back only: no delete, no bucket settings.
+		JsonNode copies = statement(p, "MigrationCopiesInOnly");
+		assertEquals(BucketPolicyFactory.MIGRATION_ACTIONS, texts(copies.get("NotAction")));
+		assertEquals(BUCKET_AND_OBJECTS, texts(copies.get("Resource")));
+		assertEquals(List.of(MIGRATION), texts(copies.get("Condition").get("ArnLike").get("aws:PrincipalArn")));
+		assertEquals(false, BucketPolicyFactory.MIGRATION_ACTIONS.stream().anyMatch(a -> a.contains("Delete")));
+		// ...and only with its SourceIdentity.
+		JsonNode identity = statement(p, "MigrationNeedsItsSourceIdentity");
+		assertEquals(List.of("s3:*"), texts(identity.get("Action")));
+		assertEquals(List.of(MIGRATION), texts(identity.get("Condition").get("ArnLike").get("aws:PrincipalArn")));
+		assertEquals("synapse-migration", identity.get("Condition").get("StringNotEquals").get("aws:SourceIdentity").asText());
+		// Its copies are SSE-KMS like every other put.
+		assertEquals("aws:kms", statement(p, "PutsAreEncryptedWithKms").get("Condition").get("StringNotEquals")
+				.get("s3:x-amz-server-side-encryption").asText());
+	}
+
+	@Test
+	public void testBuildWithMigrationWindowWithoutSourceIdentity() throws Exception {
+		// S3 Batch Operations assumes the role itself and sets no SourceIdentity.
+		BucketPolicyFactory.MigrationAccess migration = new BucketPolicyFactory.MigrationAccess(List.of(MIGRATION), null);
+
+		// call under test
+		JsonNode p = parse(BucketPolicyFactory.build("synapse-prod-project-100", "100", PRINCIPALS, true, migration));
+
+		assertEquals(8, p.get("Statement").size());
+		assertNull(statement(p, "MigrationNeedsItsSourceIdentity"));
+	}
 }

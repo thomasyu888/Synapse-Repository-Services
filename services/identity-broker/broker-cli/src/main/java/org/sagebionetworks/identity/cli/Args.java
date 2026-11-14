@@ -3,7 +3,10 @@ package org.sagebionetworks.identity.cli;
 import java.util.HashMap;
 import java.util.Map;
 
-/** {@code --name value} pairs. */
+/**
+ * {@code --name value} pairs. A name not given falls back on the environment variable of the same name, upper case
+ * with underscores ({@code --db-password} from DB_PASSWORD), so that secrets need not be on the command line.
+ */
 final class Args {
 
 	private final Map<String, String> values = new HashMap<>();
@@ -27,7 +30,7 @@ final class Args {
 	}
 
 	String required(String name) {
-		String v = values.get(name);
+		String v = get(name, null);
 		if (v == null || v.isBlank()) {
 			throw new IllegalArgumentException("Missing --" + name);
 		}

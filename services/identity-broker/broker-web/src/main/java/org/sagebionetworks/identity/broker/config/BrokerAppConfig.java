@@ -7,6 +7,7 @@ import java.time.Duration;
 import javax.sql.DataSource;
 
 import org.apache.commons.dbcp2.BasicDataSource;
+import org.sagebionetworks.identity.broker.aws.BucketPolicyFactory;
 import org.sagebionetworks.identity.broker.aws.ProjectBucketManager;
 import org.sagebionetworks.identity.broker.aws.ProjectKeyManager;
 import org.sagebionetworks.identity.broker.aws.StsSessionIssuer;
@@ -14,10 +15,13 @@ import org.sagebionetworks.identity.broker.dao.AuditDao;
 import org.sagebionetworks.identity.broker.dao.BindingDao;
 import org.sagebionetworks.identity.broker.dao.JdbcAuditDao;
 import org.sagebionetworks.identity.broker.dao.JdbcBindingDao;
+import org.sagebionetworks.identity.broker.dao.JdbcMigrationWindowDao;
+import org.sagebionetworks.identity.broker.dao.MigrationWindowDao;
 import org.sagebionetworks.identity.broker.dao.SchemaInitializer;
 import org.sagebionetworks.identity.broker.service.AdminService;
 import org.sagebionetworks.identity.broker.service.AuditRecorder;
 import org.sagebionetworks.identity.broker.service.CredentialService;
+import org.sagebionetworks.identity.broker.service.MigrationWindowService;
 import org.sagebionetworks.identity.broker.web.AdminAuthenticator;
 import org.sagebionetworks.identity.http.JsonHttp;
 import org.sagebionetworks.identity.jwt.JwksKeySource;
@@ -148,8 +152,16 @@ public class BrokerAppConfig {
 	}
 
 	@Bean
-	public ProjectKeyManager projectKeyManager(KmsClient kms, BrokerConfig config) {
-		return new ProjectKeyManager(kms, config.brokerPrincipalArn(), config.userDataRoleArn());
+	public MigrationWindowDao migrationWindowDao(JdbcTemplate jdbc, SchemaInitializer schema) {
+		return new JdbcMigrationWindowDao(jdbc);
+	}
+
+	@Bean
+	public ProjectKeyManager projectKeyManager(KmsClient kms, BrokerConfig config, MigrationWindowDao windows) {
+		return new ProjectKeyManager(kms, config.brokerPrincipalArn(), config.userDataRoleArn(),
+				new BucketPolicyFactory.MigrationAccess(config.migrationPrincipalArnPatterns(),
+						config.migrationSourceIdentity()),
+				windows);
 	}
 
 	/** Bucket settings only: the broker never reads or writes an object. */
@@ -167,8 +179,14 @@ public class BrokerAppConfig {
 	}
 
 	@Bean
-	public ProjectBucketManager projectBucketManager(S3Client s3, BrokerConfig config) {
-		return new ProjectBucketManager(s3, config);
+	public ProjectBucketManager projectBucketManager(S3Client s3, BrokerConfig config, MigrationWindowDao windows) {
+		return new ProjectBucketManager(s3, config, windows);
+	}
+
+	@Bean
+	public MigrationWindowService migrationWindowService(MigrationWindowDao windows, ProjectKeyManager keys,
+			ProjectBucketManager buckets, AuditRecorder audit, BrokerConfig config, Clock clock) {
+		return new MigrationWindowService(windows, keys, buckets, audit, config, clock);
 	}
 
 	@Bean

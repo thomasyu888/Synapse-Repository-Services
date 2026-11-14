@@ -1,6 +1,7 @@
 package org.sagebionetworks.identity.broker.aws;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +32,7 @@ import software.amazon.awssdk.services.kms.model.DescribeKeyRequest;
 import software.amazon.awssdk.services.kms.model.DescribeKeyResponse;
 import software.amazon.awssdk.services.kms.model.KeyMetadata;
 import software.amazon.awssdk.services.kms.model.NotFoundException;
+import software.amazon.awssdk.services.kms.model.PutKeyPolicyRequest;
 import software.amazon.awssdk.services.kms.model.Tag;
 
 @ExtendWith(MockitoExtension.class)
@@ -107,5 +110,73 @@ public class ProjectKeyManagerTest {
 		when(kms.createAlias(any(CreateAliasRequest.class))).thenThrow(AlreadyExistsException.builder().message("x").build());
 
 		assertEquals(winner, manager.getOrCreateProjectKey("100"));
+	}
+
+	static final String MIGRATION = "arn:aws:iam::000000000000:role/synapse-migration";
+	static final BucketPolicyFactory.MigrationAccess MIGRATION_ACCESS = new BucketPolicyFactory.MigrationAccess(
+			List.of(MIGRATION), "synapse-migration");
+
+	JsonNode appliedPolicy() throws Exception {
+		ArgumentCaptor<PutKeyPolicyRequest> put = ArgumentCaptor.forClass(PutKeyPolicyRequest.class);
+		verify(kms).putKeyPolicy(put.capture());
+		assertEquals(ARN, put.getValue().keyId());
+		assertEquals("default", put.getValue().policyName());
+		return new ObjectMapper().readTree(put.getValue().policy());
+	}
+
+	@Test
+	public void testApplyKeyPolicyWithMigrationWindowOpen() throws Exception {
+		manager = new ProjectKeyManager(kms, BROKER, TestConfigs.ROLE, MIGRATION_ACCESS, "100"::equals);
+		when(kms.describeKey(any(DescribeKeyRequest.class))).thenReturn(described(ARN));
+
+		// call under test
+		assertEquals(ARN, manager.applyKeyPolicy("100"));
+
+		JsonNode policy = appliedPolicy();
+		assertEquals(3, policy.get("Statement").size());
+		JsonNode copies = policy.get("Statement").get(2);
+		assertEquals("MigrationEncryptsCopiesWhileItsWindowIsOpen", copies.get("Sid").asText());
+		// A key policy takes no ARN pattern as a principal: the account, narrowed to the migration role.
+		assertEquals("arn:aws:iam::000000000000:root", copies.get("Principal").get("AWS").asText());
+		assertEquals(MIGRATION, copies.get("Condition").get("ArnLike").get("aws:PrincipalArn").get(0).asText());
+		assertEquals("100", copies.get("Condition").get("StringEquals").get("kms:EncryptionContext:synapseProjectId").asText());
+		assertEquals("[\"kms:Decrypt\",\"kms:Encrypt\",\"kms:GenerateDataKey\"]", copies.get("Action").toString());
+	}
+
+	@Test
+	public void testApplyKeyPolicyWithMigrationWindowClosed() throws Exception {
+		manager = new ProjectKeyManager(kms, BROKER, TestConfigs.ROLE, MIGRATION_ACCESS, MigrationWindows.NONE);
+		when(kms.describeKey(any(DescribeKeyRequest.class))).thenReturn(described(ARN));
+
+		// call under test
+		manager.applyKeyPolicy("100");
+
+		JsonNode policy = appliedPolicy();
+		assertEquals(2, policy.get("Statement").size());
+		assertFalse(policy.toString().contains("synapse-migration"));
+	}
+
+	@Test
+	public void testCreateKeyWhileMigrationWindowOpen() throws Exception {
+		manager = new ProjectKeyManager(kms, BROKER, TestConfigs.ROLE, MIGRATION_ACCESS, "100"::equals);
+		when(kms.describeKey(any(DescribeKeyRequest.class))).thenThrow(NotFoundException.builder().message("no").build());
+		when(kms.createKey(any(CreateKeyRequest.class))).thenReturn(
+				CreateKeyResponse.builder().keyMetadata(KeyMetadata.builder().arn(ARN).keyId("k-100").build()).build());
+
+		manager.getOrCreateProjectKey("100");
+
+		ArgumentCaptor<CreateKeyRequest> create = ArgumentCaptor.forClass(CreateKeyRequest.class);
+		verify(kms).createKey(create.capture());
+		assertEquals(3, new ObjectMapper().readTree(create.getValue().policy()).get("Statement").size());
+	}
+
+	@Test
+	public void testFindProjectKeyNeverCreates() {
+		when(kms.describeKey(any(DescribeKeyRequest.class))).thenThrow(NotFoundException.builder().message("no").build());
+
+		// call under test
+		assertEquals(Optional.empty(), manager.findProjectKey("100"));
+
+		verify(kms, never()).createKey(any(CreateKeyRequest.class));
 	}
 }

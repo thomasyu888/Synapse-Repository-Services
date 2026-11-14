@@ -37,9 +37,39 @@ public class BrokerAdminClient {
 
 	/**
 	 * POST /admin/audit for the events only an operator tool or the login service
-	 * reports: {@code SNAPSHOT_IMPORT} and {@code MIGRATED}.
+	 * reports: {@code SNAPSHOT_IMPORT}, {@code MIGRATED} and the project storage
+	 * migration's {@code MIGRATION_*} steps.
 	 */
 	public JsonHttp.Response appendAudit(Map<String, Object> row) {
 		return http.postJson(brokerUrl + "/admin/audit", authorization, row);
+	}
+
+	/**
+	 * POST /admin/migration/{projectId}/window: the broker admits the migration
+	 * principal to the project's bucket and key (creating them when missing)
+	 * until {@link #closeMigrationWindow(String)}. The body names the bucket and
+	 * the key: {@code {"projectId", "bucket", "kmsKeyArn", "open", "openedOn", ...}}.
+	 */
+	public JsonHttp.Response openMigrationWindow(String projectId) {
+		return http.postJson(migrationWindowUrl(projectId), authorization, Map.of());
+	}
+
+	/** DELETE /admin/migration/{projectId}/window. Closing a closed window is a no-op. */
+	public JsonHttp.Response closeMigrationWindow(String projectId) {
+		return http.send(http.request(migrationWindowUrl(projectId)).header("Authorization", authorization).DELETE()
+				.build());
+	}
+
+	/** GET /admin/migration/{projectId}/window. */
+	public JsonHttp.Response migrationWindow(String projectId) {
+		return http.send(http.request(migrationWindowUrl(projectId)).header("Authorization", authorization).GET()
+				.build());
+	}
+
+	private String migrationWindowUrl(String projectId) {
+		if (projectId == null || !projectId.matches("\\d{1,19}")) {
+			throw new IllegalArgumentException("projectId must be numeric, without syn: " + projectId);
+		}
+		return brokerUrl + "/admin/migration/" + projectId + "/window";
 	}
 }

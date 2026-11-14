@@ -238,6 +238,51 @@ public class ProjectBucketManagerTest {
 	}
 
 	@Test
+	public void testApplyPolicyWhileMigrationWindowOpen() throws Exception {
+		manager = new ProjectBucketManager(s3, TestConfigs.config(), "100"::equals);
+
+		// call under test
+		String written = manager.applyPolicy("100");
+
+		ArgumentCaptor<PutBucketPolicyRequest> policy = ArgumentCaptor.forClass(PutBucketPolicyRequest.class);
+		verify(s3).putBucketPolicy(policy.capture());
+		assertEquals(BUCKET, policy.getValue().bucket());
+		assertEquals(written, policy.getValue().policy());
+		JsonNode p = SessionPolicyFactoryTest.parse(written);
+		// The broker's default: the role synapse-migration of the user-data role's account, with its SourceIdentity.
+		assertEquals(List.of("arn:aws:iam::000000000000:role/synapse-migration"), SessionPolicyFactoryTest.texts(
+				SessionPolicyFactoryTest.statement(p, "MigrationCopiesInOnly").get("Condition").get("ArnLike")
+						.get("aws:PrincipalArn")));
+		assertEquals("synapse-migration", SessionPolicyFactoryTest.statement(p, "MigrationNeedsItsSourceIdentity")
+				.get("Condition").get("StringNotEquals").get("aws:SourceIdentity").asText());
+		verifyNoMoreInteractions(s3);
+	}
+
+	@Test
+	public void testApplyPolicyAfterMigrationWindowClosed() throws Exception {
+		manager = new ProjectBucketManager(s3, TestConfigs.config(), MigrationWindows.NONE);
+
+		// call under test
+		String written = manager.applyPolicy("100");
+
+		assertFalse(written.contains("synapse-migration"));
+		assertEquals(null, SessionPolicyFactoryTest.statement(SessionPolicyFactoryTest.parse(written), "MigrationCopiesInOnly"));
+	}
+
+	@Test
+	public void testSetUpWhileMigrationWindowOpenKeepsIt() throws Exception {
+		// The first credentials after a broker restart set the bucket up again: an open window stays open.
+		manager = new ProjectBucketManager(s3, TestConfigs.config(), "100"::equals);
+		bucketExists();
+
+		manager.ensureProjectBucket("100", KEY);
+
+		ArgumentCaptor<PutBucketPolicyRequest> policy = ArgumentCaptor.forClass(PutBucketPolicyRequest.class);
+		verify(s3).putBucketPolicy(policy.capture());
+		assertTrue(policy.getValue().policy().contains("MigrationCopiesInOnly"));
+	}
+
+	@Test
 	public void testValidateTemplate() {
 		ProjectBucketManager.validateTemplate("sandbox-project-{projectId}");
 		ProjectBucketManager.validateTemplate("synapse-prod-project-{projectId}");

@@ -18,6 +18,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * policy names only the project's sessions and the broker.</li>
  * <li>The broker may only set the bucket up ({@link #BROKER_ACTIONS}): no object access.</li>
  * <li>Every PutObject uses SSE-KMS; over TLS only, outside the sandbox's plain-HTTP emulator.</li>
+ * <li>While the project's migration window is open (and only then), the migration principal may copy legacy files in,
+ * tag them and read them back to verify them ({@link #MIGRATION_ACTIONS}), with its SourceIdentity. Closing the window
+ * puts the policy back without it.</li>
  * </ul>
  * Principals are IAM ARN patterns ({@code ArnLike}), so a bucket created under one stack instance admits the roles of
  * the next.
@@ -35,6 +38,24 @@ public final class BucketPolicyFactory {
 			"s3:PutBucketCORS", "s3:PutLifecycleConfiguration", "s3:PutBucketTagging", "s3:GetBucket*");
 
 	/**
+	 * What the migration principal may do while a project's window is open: copy objects in (CopyObject and multipart
+	 * copy are PutObject), tag them, and read them back to verify them. No delete, no bucket settings.
+	 */
+	public static final List<String> MIGRATION_ACTIONS = List.of("s3:PutObject", "s3:PutObjectTagging", "s3:GetObject",
+			"s3:GetObjectTagging", "s3:GetObjectAttributes", "s3:ListBucket", "s3:AbortMultipartUpload",
+			"s3:ListMultipartUploadParts");
+
+	/**
+	 * The migration principal, admitted while a project's migration window is open.
+	 *
+	 * @param principalArnPatterns its role, as ARN patterns
+	 * @param sourceIdentity       the SourceIdentity its sessions must carry, or null for none (S3 Batch Operations
+	 *                             assumes the role itself and sets none)
+	 */
+	public record MigrationAccess(List<String> principalArnPatterns, String sourceIdentity) {
+	}
+
+	/**
 	 * @param userDataRoles the {@code synapse-user-data} role, as ARN patterns
 	 * @param backend       the Synapse backend's principals, as ARN patterns
 	 * @param broker        the broker's own principal, as ARN patterns
@@ -46,6 +67,14 @@ public final class BucketPolicyFactory {
 	}
 
 	public static String build(String bucket, String projectId, Principals principals, boolean requireTls) {
+		return build(bucket, projectId, principals, requireTls, null);
+	}
+
+	/**
+	 * @param migration the migration principal while the project's migration window is open, else null
+	 */
+	public static String build(String bucket, String projectId, Principals principals, boolean requireTls,
+			MigrationAccess migration) {
 		ObjectNode policy = MAPPER.createObjectNode();
 		policy.put("Version", "2012-10-17");
 		policy.put("Id", "synapse-project-" + projectId);
@@ -55,6 +84,9 @@ public final class BucketPolicyFactory {
 		List<String> everyoneAllowed = new ArrayList<>(principals.userDataRoles());
 		everyoneAllowed.addAll(principals.backend());
 		everyoneAllowed.addAll(principals.broker());
+		if (migration != null) {
+			everyoneAllowed.addAll(migration.principalArnPatterns());
+		}
 		ObjectNode only = deny(statements, "OnlyProjectSessionsTheBackendAndTheBroker", "Action", List.of("s3:*"),
 				bucketAndObjects);
 		strings(only.putObject("Condition").putObject("ArnNotLike").putArray("aws:PrincipalArn"), everyoneAllowed);
@@ -77,6 +109,21 @@ public final class BucketPolicyFactory {
 
 		ObjectNode broker = deny(statements, "BrokerSetsUpTheBucketOnly", "NotAction", BROKER_ACTIONS, bucketAndObjects);
 		strings(broker.putObject("Condition").putObject("ArnLike").putArray("aws:PrincipalArn"), principals.broker());
+
+		if (migration != null) {
+			ObjectNode copies = deny(statements, "MigrationCopiesInOnly", "NotAction", MIGRATION_ACTIONS,
+					bucketAndObjects);
+			strings(copies.putObject("Condition").putObject("ArnLike").putArray("aws:PrincipalArn"),
+					migration.principalArnPatterns());
+			if (migration.sourceIdentity() != null) {
+				ObjectNode identity = deny(statements, "MigrationNeedsItsSourceIdentity", "Action", List.of("s3:*"),
+						bucketAndObjects);
+				ObjectNode identityCondition = identity.putObject("Condition");
+				strings(identityCondition.putObject("ArnLike").putArray("aws:PrincipalArn"),
+						migration.principalArnPatterns());
+				identityCondition.putObject("StringNotEquals").put("aws:SourceIdentity", migration.sourceIdentity());
+			}
+		}
 
 		ObjectNode kms = deny(statements, "PutsAreEncryptedWithKms", "Action", List.of("s3:PutObject"),
 				List.of("arn:aws:s3:::" + bucket + "/*"));
