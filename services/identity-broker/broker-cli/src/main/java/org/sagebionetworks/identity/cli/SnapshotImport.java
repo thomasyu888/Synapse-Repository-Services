@@ -21,20 +21,24 @@ import org.sagebionetworks.identity.snapshot.SnapshotUser;
  *   --snapshot snapshot.json --keycloak-url http://127.0.0.1:8180 \
  *   --broker-url http://127.0.0.1:8190/identity-broker/v1 \
  *   [--realm synapse-id] [--keycloak-admin admin] [--keycloak-password admin] \
- *   [--broker-admin-password broker-admin] [--google-alias google] [--legacy-provider synapse-legacy]
+ *   [--broker-admin-password broker-admin] [--google-alias google] [--ras-alias ras]
+ *   [--legacy-provider synapse-legacy]
  * </pre>
  *
  * For each user it creates the login-service user (lower-case user name, the
  * snapshot's primary email unverified, attribute synapseUserId, federation
  * link to synapse-legacy), links a Google binding as identity provider
- * {@code google}, and posts the broker binding with the login-service user
- * id. It ends with a SNAPSHOT_IMPORT audit row carrying the snapshot's
+ * {@code google} and an NIH Researcher Auth Service binding as {@code ras}, so
+ * that the user's first sign-in there lands on that user, and posts the broker
+ * binding with the login-service user id. It ends with a SNAPSHOT_IMPORT audit row carrying the snapshot's
  * SHA-256. Re-running it is safe: existing users and bindings that match are
  * kept.
  */
 public class SnapshotImport {
 
 	public static final String GOOGLE_PROVIDER = "GOOGLE_OAUTH_2_0";
+	/** Synapse's provider name for NIH's Researcher Auth Service, an OIDC login like Google's. */
+	public static final String RAS_PROVIDER = "NIH_RESEARCHER_AUTH_SERVICE";
 
 	public static void main(String[] argv) throws Exception {
 		Args args = new Args(argv);
@@ -46,7 +50,8 @@ public class SnapshotImport {
 				Clock.systemUTC());
 		BrokerAdminClient broker = new BrokerAdminClient(http, args.required("broker-url"),
 				args.get("broker-admin-password", "broker-admin"));
-		Result r = new SnapshotImport(idp, broker, args.get("google-alias", "google")).run(snapshot);
+		Result r = new SnapshotImport(idp, broker, Map.of(GOOGLE_PROVIDER, args.get("google-alias", "google"),
+				RAS_PROVIDER, args.get("ras-alias", "ras"))).run(snapshot);
 		System.out.println("Imported " + r.imported + " users, skipped " + r.skipped + ", failed " + r.failed
 				+ "; snapshot SHA-256 " + snapshot.sha256());
 		if (r.failed > 0) {
@@ -56,12 +61,17 @@ public class SnapshotImport {
 
 	private final IdentityProviderAdmin idp;
 	private final BrokerAdminClient broker;
-	private final String googleAlias;
+	/** Synapse's OIDC provider name to the login service's identity provider alias. */
+	private final Map<String, String> providerAliases;
 
 	public SnapshotImport(IdentityProviderAdmin idp, BrokerAdminClient broker, String googleAlias) {
+		this(idp, broker, Map.of(GOOGLE_PROVIDER, googleAlias));
+	}
+
+	public SnapshotImport(IdentityProviderAdmin idp, BrokerAdminClient broker, Map<String, String> providerAliases) {
 		this.idp = idp;
 		this.broker = broker;
-		this.googleAlias = googleAlias;
+		this.providerAliases = Map.copyOf(providerAliases);
 	}
 
 	static final class Result {
@@ -83,8 +93,9 @@ public class SnapshotImport {
 			try {
 				String loginSub = idp.createLegacyUser(new LegacyUserSpec(u.userName(), u.primaryEmail(), u.synapseUserId()));
 				for (SnapshotUser.OidcBinding b : u.oidcBindings()) {
-					if (GOOGLE_PROVIDER.equals(b.provider())) {
-						idp.linkFederatedIdentity(loginSub, googleAlias, b.subject(), u.primaryEmail());
+					String alias = providerAliases.get(b.provider());
+					if (alias != null) {
+						idp.linkFederatedIdentity(loginSub, alias, b.subject(), u.primaryEmail());
 					} else {
 						System.err.println("Not linking " + b.provider() + " for " + u.userName()
 								+ ": no such provider in the sandbox login service");
