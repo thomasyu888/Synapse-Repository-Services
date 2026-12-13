@@ -5,7 +5,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.time.Clock;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -23,8 +25,11 @@ import com.sun.net.httpserver.HttpServer;
  * The gateway's key service:
  * <ul>
  * <li>{@code POST /keys} with {@code Authorization: Bearer <Synapse token>} answers 200
- * {@code {"accessKeyId", "secretAccessKey", "userId", "userName"}} for a token Synapse accepts, and 401
- * {@code {"reason"}} for one it refuses;</li>
+ * {@code {"accessKeyId", "secretAccessKey", "userId", "userName"}} for a token Synapse accepts whose scopes are only
+ * {@code view} and {@code download} ({@link ScopeCheck}), 401 {@code {"reason"}} for one Synapse refuses, and 403
+ * {@code {"reason"}} for one with other scopes. Its keys work as long as the token does;</li>
+ * <li>{@code POST /} answers STS's {@code AssumeRoleWithWebIdentity} with keys that expire
+ * ({@link WebIdentitySts});</li>
  * <li>{@code GET /health} answers 200 {@code {"status": "ok"}}.</li>
  * </ul>
  */
@@ -32,6 +37,7 @@ public class KeyServer {
 
 	public static final String KEYS_PATH = "/keys";
 	public static final String HEALTH_PATH = "/health";
+	public static final String STS_PATH = "/";
 
 	private static final Logger LOG = LoggerFactory.getLogger(KeyServer.class);
 	private static final String BEARER_PREFIX = "bearer ";
@@ -41,17 +47,20 @@ public class KeyServer {
 	private final InetSocketAddress address;
 	private final KeyVault vault;
 	private final SynapseApi api;
+	private final WebIdentitySts sts;
 
 	private HttpServer server;
 	private ExecutorService executor;
 
 	/**
 	 * @param address where to listen; port 0 picks a free port, which {@link #port()} then reports
+	 * @param clock    when STS keys are issued, from which they expire
 	 */
-	public KeyServer(InetSocketAddress address, KeyVault vault, SynapseApi api) {
+	public KeyServer(InetSocketAddress address, KeyVault vault, SynapseApi api, Clock clock) {
 		this.address = address;
 		this.vault = vault;
 		this.api = api;
+		this.sts = new WebIdentitySts(vault, api, clock);
 	}
 
 	/** Binds the address and starts answering. */
@@ -62,6 +71,8 @@ public class KeyServer {
 		HttpServer created = HttpServer.create(address, 0);
 		created.createContext(KEYS_PATH, this::handleKeys);
 		created.createContext(HEALTH_PATH, this::handleHealth);
+		// the root context gets every path the two above do not
+		created.createContext(STS_PATH, this::handleRoot);
 		// Each POST /keys waits on a call to Synapse, so every request gets its own (virtual) thread
 		executor = Executors.newVirtualThreadPerTaskExecutor();
 		created.setExecutor(executor);
@@ -135,6 +146,11 @@ public class KeyServer {
 			sendJson(exchange, 502, reason("Synapse could not be reached"));
 			return;
 		}
+		Optional<String> refusal = ScopeCheck.refusal(token);
+		if (refusal.isPresent()) {
+			sendJson(exchange, 403, reason(refusal.get()));
+			return;
+		}
 		KeyVault.IssuedKey key = vault.issue(token);
 		JSONObject body = new JSONObject();
 		body.put("accessKeyId", key.accessKeyId());
@@ -145,6 +161,18 @@ public class KeyServer {
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
 		sendJson(exchange, 200, body);
 		LOG.info("Issued an S3 key to {} ({})", profile.userName(), profile.ownerId());
+	}
+
+	private void handleRoot(HttpExchange exchange) throws IOException {
+		try {
+			if (STS_PATH.equals(exchange.getRequestURI().getPath())) {
+				sts.handle(exchange);
+			} else {
+				sendJson(exchange, 404, reason("Not found"));
+			}
+		} finally {
+			exchange.close();
+		}
 	}
 
 	private void handleHealth(HttpExchange exchange) throws IOException {

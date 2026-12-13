@@ -23,7 +23,7 @@ public class GatewayConfigTest {
 	@Test
 	public void testFromEnvironmentWithEmptyEnvironment() {
 		GatewayConfig expected = new GatewayConfig("http://backend:8080/services-repository-develop-SNAPSHOT", 8580,
-				8581, Path.of("/gateway/master.key"), true, 840);
+				8581, Path.of("/gateway/master.key"), true, 30);
 
 		// call under test
 		GatewayConfig config = GatewayConfig.fromEnvironment(Map.of());

@@ -21,8 +21,9 @@ import org.sagebionetworks.s3gateway.synapse.FileHandleInfo;
 /**
  * What the gateway remembers between requests, per caller, for {@code ttl}: the project a bucket name led to, the
  * entity a key led to, and the download URL Synapse issued for a file. S3 clients read a large file as many parallel
- * ranged GETs, and each URL Synapse issues writes a download record, so the URL is reused for its life: one record per
- * caller, file and version per {@code ttl}.
+ * ranged GETs, and each URL Synapse issues writes a download record, so the URL is reused: one record per caller, file
+ * and version per {@code ttl}. A reused URL skips Synapse's checks, so {@code ttl} is also how long a revoked token or
+ * a lost permission can still fetch a file it fetched just before; keep it short.
  * <p>
  * Callers are told apart by {@link #tokenKey(String)}, a digest of their token; the cache never holds a token. Each of
  * the three maps holds at most {@code maxEntries} entries, dropping the least recently used. Thread-safe.

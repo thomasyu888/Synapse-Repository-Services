@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Optional;
@@ -24,6 +25,7 @@ public class AesKeyVaultTest {
 	private static final String TOKEN = "eyJ0eXAiOiJKV1QiLCJraWQiOiJXN05OOldMSlQ6SjVSSzpMN1RMOlQ3TDc6M1ZYNjpKRU9VOjY0NFI6VTNJWDo1S1oyOjdaQ0s6"
 			+ "RlBUSCIsImFsZyI6IlJTMjU2In0.eyJhY2Nlc3MiOnsic2NvcGUiOlsidmlldyIsImRvd25sb2FkIl19LCJzdWIiOiIzMzUwMzk2In0"
 			+ ".c2lnbmF0dXJlLW9mLXRoZS10b2tlbi1fLQ";
+	private static final Instant EXPIRES_AT = Instant.parse("2026-12-12T13:00:00Z");
 	private static final String BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 	private byte[] masterKey;
@@ -214,6 +216,109 @@ public class AesKeyVaultTest {
 		assertThrows(IllegalArgumentException.class, () -> {
 			// call under test
 			vault.issue("");
+		});
+	}
+
+	@Test
+	public void testIssueWithExpiryAndOpen() {
+		// call under test
+		IssuedKey issued = vault.issue(TOKEN, EXPIRES_AT);
+
+		assertTrue(issued.accessKeyId().startsWith(AesKeyVault.EXPIRING_ACCESS_KEY_PREFIX));
+		assertEquals(43, issued.secretAccessKey().length());
+
+		// call under test
+		Optional<OpenedKey> opened = vault.open(issued.accessKeyId());
+
+		assertEquals(Optional.of(new OpenedKey(issued.secretAccessKey(), TOKEN, EXPIRES_AT)), opened);
+	}
+
+	@Test
+	public void testIssueWithExpiryInFractionsOfASecond() {
+		// call under test
+		IssuedKey issued = vault.issue(TOKEN, EXPIRES_AT.plusMillis(999));
+
+		assertEquals(EXPIRES_AT, vault.open(issued.accessKeyId()).orElseThrow().expiresAt());
+	}
+
+	@Test
+	public void testOpenWithExpiringKeyPastItsExpiry() {
+		IssuedKey issued = vault.issue(TOKEN, Instant.EPOCH);
+
+		// call under test
+		Optional<OpenedKey> opened = vault.open(issued.accessKeyId());
+
+		// the vault only reads the expiry; the locator refuses the key
+		assertEquals(Optional.of(new OpenedKey(issued.secretAccessKey(), TOKEN, Instant.EPOCH)), opened);
+	}
+
+	@Test
+	public void testOpenWithExpiringKeyUnderTheOtherPrefix() {
+		String accessKeyId = vault.issue(TOKEN, EXPIRES_AT).accessKeyId();
+		String asLasting = AesKeyVault.ACCESS_KEY_PREFIX
+				+ accessKeyId.substring(AesKeyVault.EXPIRING_ACCESS_KEY_PREFIX.length());
+
+		// call under test
+		Optional<OpenedKey> opened = vault.open(asLasting);
+
+		// each format's seal authenticates its own label, so the expiry cannot be dropped by renaming the key
+		assertEquals(Optional.empty(), opened);
+	}
+
+	@Test
+	public void testOpenWithExpiringKeyAnyByteTamperedWith() {
+		String accessKeyId = vault.issue(TOKEN, EXPIRES_AT).accessKeyId();
+		byte[] payload = Base64.getUrlDecoder()
+				.decode(accessKeyId.substring(AesKeyVault.EXPIRING_ACCESS_KEY_PREFIX.length()));
+		for (int i = 0; i < payload.length; i++) {
+			byte[] tampered = payload.clone();
+			tampered[i] ^= 0x01;
+			String tamperedId = AesKeyVault.EXPIRING_ACCESS_KEY_PREFIX
+					+ Base64.getUrlEncoder().withoutPadding().encodeToString(tampered);
+
+			// call under test
+			Optional<OpenedKey> opened = vault.open(tamperedId);
+
+			assertEquals(Optional.empty(), opened, "byte " + i);
+		}
+	}
+
+	@Test
+	public void testOpenWithExpiringKeyFromAnotherMasterKey() {
+		byte[] otherMasterKey = masterKey.clone();
+		otherMasterKey[0] ^= 1;
+		IssuedKey issued = new AesKeyVault(otherMasterKey).issue(TOKEN, EXPIRES_AT);
+
+		// call under test
+		Optional<OpenedKey> opened = vault.open(issued.accessKeyId());
+
+		assertEquals(Optional.empty(), opened);
+	}
+
+	@Test
+	public void testIssueWithExpiryAndSecretDerivedFromAccessKeyId() throws Exception {
+		// call under test
+		IssuedKey issued = vault.issue(TOKEN, EXPIRES_AT);
+
+		byte[] secretKey = hmacSha256(masterKey, "s3-gateway/v1/secret");
+		String expectedSecret = Base64.getUrlEncoder().withoutPadding()
+				.encodeToString(hmacSha256(secretKey, issued.accessKeyId()));
+		assertEquals(expectedSecret, issued.secretAccessKey());
+	}
+
+	@Test
+	public void testIssueWithExpiryAndEmptyToken() {
+		assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			vault.issue("", EXPIRES_AT);
+		});
+	}
+
+	@Test
+	public void testIssueWithNullExpiry() {
+		assertThrows(NullPointerException.class, () -> {
+			// call under test
+			vault.issue(TOKEN, null);
 		});
 	}
 

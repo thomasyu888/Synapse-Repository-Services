@@ -21,7 +21,8 @@ import org.sagebionetworks.s3gateway.keys.AesKeyVault;
  * @param keysPort        the port of POST /keys and GET /health
  * @param masterKeyFile   where the base64 master key is; read by {@link #readMasterKey()}
  * @param allowAnonymous  whether unsigned requests become anonymous Synapse calls
- * @param urlTtlSeconds   how long a download URL Synapse issued is reused; under the URL's own life (900 s)
+ * @param urlTtlSeconds   how long a download URL Synapse issued is reused, and so how long a revoked token or a
+ *                        lost permission can still fetch a file already downloaded; under the URL's own life (900 s)
  */
 public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path masterKeyFile, boolean allowAnonymous,
 		long urlTtlSeconds) {
@@ -38,7 +39,7 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 	public static final int DEFAULT_KEYS_PORT = 8581;
 	public static final String DEFAULT_MASTER_KEY_FILE = "/gateway/master.key";
 	public static final boolean DEFAULT_ALLOW_ANONYMOUS = true;
-	public static final long DEFAULT_URL_TTL_SECONDS = 840;
+	public static final long DEFAULT_URL_TTL_SECONDS = 30;
 
 	private static final int MAX_PORT = 65535;
 

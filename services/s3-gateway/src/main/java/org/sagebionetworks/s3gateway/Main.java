@@ -59,7 +59,7 @@ public final class Main {
 				DOWNLOAD_CACHE_ENTRIES);
 		KeyVault vault = new AesKeyVault(masterKey);
 		SynapseBlobStoreLocator locator = new SynapseBlobStoreLocator(vault, api, fetcher, cache,
-				config.allowAnonymous());
+				config.allowAnonymous(), Clock.systemUTC());
 
 		S3Proxy proxy = S3Proxy.builder()
 				.endpoint(URI.create("http://" + ALL_INTERFACES + ":" + config.port()))
@@ -73,7 +73,8 @@ public final class Main {
 		// The locator is the proxy's handler's, which build() makes; set before start() so that no request meets
 		// the builder's own identity lookup
 		proxy.setBlobStoreLocator(locator);
-		KeyServer keyServer = new KeyServer(new InetSocketAddress(ALL_INTERFACES, config.keysPort()), vault, api);
+		KeyServer keyServer = new KeyServer(new InetSocketAddress(ALL_INTERFACES, config.keysPort()), vault, api,
+				Clock.systemUTC());
 
 		proxy.start();
 		try {
@@ -84,8 +85,8 @@ public final class Main {
 			throw e;
 		}
 		Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(proxy, keyServer), "s3-gateway-shutdown"));
-		LOG.info("s3-gateway: S3 on port {}, keys on port {}, Synapse at {}, anonymous access {}", proxy.getPort(),
-				keyServer.port(), config.synapseEndpoint(), config.allowAnonymous() ? "on" : "off");
+		LOG.info("s3-gateway: S3 on port {}, keys and STS on port {}, Synapse at {}, anonymous access {}",
+				proxy.getPort(), keyServer.port(), config.synapseEndpoint(), config.allowAnonymous() ? "on" : "off");
 	}
 
 	private static void stop(S3Proxy proxy, KeyServer keyServer) {

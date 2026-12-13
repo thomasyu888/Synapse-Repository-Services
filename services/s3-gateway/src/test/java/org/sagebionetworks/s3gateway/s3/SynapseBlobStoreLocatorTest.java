@@ -15,6 +15,7 @@ import java.util.Optional;
 
 import org.gaul.s3proxy.AccessGrant;
 import org.gaul.s3proxy.blobstore.BlobStore;
+import org.gaul.s3proxy.blobstore.S3Exceptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,6 +40,7 @@ public class SynapseBlobStoreLocatorTest {
 	private static final String SECRET = "derived-secret";
 	private static final String TOKEN = "the-callers-synapse-token";
 	private static final String PROJECT_ID = "syn100";
+	private static final Instant NOW = Instant.parse("2026-12-12T00:00:00Z");
 
 	@Mock
 	private KeyVault mockVault;
@@ -47,13 +49,14 @@ public class SynapseBlobStoreLocatorTest {
 	@Mock
 	private ObjectFetcher mockFetcher;
 
+	private MutableClock clock;
 	private DownloadCache cache;
 	private EntityInfo project;
 
 	@BeforeEach
 	public void before() {
-		cache = new DownloadCache(new MutableClock(Instant.parse("2026-12-12T00:00:00Z")), Duration.ofSeconds(840),
-				100);
+		clock = new MutableClock(NOW);
+		cache = new DownloadCache(clock, Duration.ofSeconds(840), 100);
 		project = new EntityInfo(PROJECT_ID, EntityInfo.PROJECT, "Demo project", "syn4489", 1L, null,
 				Instant.parse("2026-11-02T10:15:30Z"));
 	}
@@ -71,6 +74,47 @@ public class SynapseBlobStoreLocatorTest {
 		store.headBucket(HeadBucketRequest.builder().bucket(PROJECT_ID).build());
 		verify(mockApi).getEntity(TOKEN, PROJECT_ID, null);
 		assertEquals(BucketCannedACL.PRIVATE, store.getContainerAccess(PROJECT_ID));
+	}
+
+	@Test
+	public void testLocateBlobStoreWithKeyBeforeExpiry() {
+		SynapseBlobStoreLocator locator = locator(true);
+		when(mockVault.open(ACCESS_KEY_ID)).thenReturn(Optional.of(new OpenedKey(SECRET, TOKEN, NOW.plusSeconds(1))));
+		// call under test
+		AccessGrant grant = locator.locateBlobStore(ACCESS_KEY_ID, PROJECT_ID, "data/participants.csv");
+		assertEquals(Optional.of(SECRET), grant.credential());
+		SynapseBlobStore store = assertInstanceOf(SynapseBlobStore.class, grant.blobStore());
+		when(mockApi.getEntity(TOKEN, PROJECT_ID, null)).thenReturn(project);
+		store.headBucket(HeadBucketRequest.builder().bucket(PROJECT_ID).build());
+		verify(mockApi).getEntity(TOKEN, PROJECT_ID, null);
+	}
+
+	@Test
+	public void testLocateBlobStoreWithKeyAtExpiry() {
+		SynapseBlobStoreLocator locator = locator(true);
+		when(mockVault.open(ACCESS_KEY_ID)).thenReturn(Optional.of(new OpenedKey(SECRET, TOKEN, NOW)));
+		S3Exception e = assertThrows(S3Exception.class, () -> {
+			// call under test
+			locator.locateBlobStore(ACCESS_KEY_ID, PROJECT_ID, "data/participants.csv");
+		});
+		assertEquals(400, e.statusCode());
+		assertEquals("ExpiredToken", S3Exceptions.errorCode(e));
+		assertEquals("This key expired at 2026-12-12T00:00:00Z. AWS clients with a web identity profile get a new one"
+				+ " themselves; with POST /keys, get another", e.awsErrorDetails().errorMessage());
+		verifyNoInteractions(mockApi, mockFetcher);
+	}
+
+	@Test
+	public void testLocateBlobStoreWithKeyPastExpiry() {
+		SynapseBlobStoreLocator locator = locator(true);
+		when(mockVault.open(ACCESS_KEY_ID)).thenReturn(Optional.of(new OpenedKey(SECRET, TOKEN, NOW)));
+		clock.advance(Duration.ofHours(1));
+		S3Exception e = assertThrows(S3Exception.class, () -> {
+			// call under test
+			locator.locateBlobStore(ACCESS_KEY_ID, PROJECT_ID, "data/participants.csv");
+		});
+		assertEquals("ExpiredToken", S3Exceptions.errorCode(e));
+		verifyNoInteractions(mockApi, mockFetcher);
 	}
 
 	@Test
@@ -129,6 +173,6 @@ public class SynapseBlobStoreLocatorTest {
 	}
 
 	private SynapseBlobStoreLocator locator(boolean allowAnonymous) {
-		return new SynapseBlobStoreLocator(mockVault, mockApi, mockFetcher, cache, allowAnonymous);
+		return new SynapseBlobStoreLocator(mockVault, mockApi, mockFetcher, cache, allowAnonymous, clock);
 	}
 }

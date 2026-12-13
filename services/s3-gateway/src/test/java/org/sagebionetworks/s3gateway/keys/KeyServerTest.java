@@ -15,6 +15,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 
 import org.json.JSONObject;
@@ -32,7 +35,7 @@ import org.sagebionetworks.s3gateway.synapse.UserProfileInfo;
 @ExtendWith(MockitoExtension.class)
 public class KeyServerTest {
 
-	private static final String TOKEN = "eyJ0eXAiOiJKV1QifQ.eyJzdWIiOiIzMzUwMzk2In0.c2lnbmF0dXJl";
+	private static final String TOKEN = ScopeCheckTest.token("view", "download");
 
 	@Mock
 	private KeyVault mockVault;
@@ -44,7 +47,8 @@ public class KeyServerTest {
 
 	@BeforeEach
 	public void before() throws IOException {
-		keyServer = new KeyServer(new InetSocketAddress("127.0.0.1", 0), mockVault, mockApi);
+		keyServer = new KeyServer(new InetSocketAddress("127.0.0.1", 0), mockVault, mockApi,
+				Clock.fixed(Instant.parse("2026-12-12T12:00:00Z"), ZoneOffset.UTC));
 		keyServer.start();
 		client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 	}
@@ -135,6 +139,34 @@ public class KeyServerTest {
 	}
 
 	@Test
+	public void testPostKeysWithTokenOfOtherScopes() throws Exception {
+		String token = ScopeCheckTest.token("view", "download", "modify");
+		when(mockApi.getMyProfile(token)).thenReturn(new UserProfileInfo("3350396", "researcher"));
+
+		// call under test
+		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
+
+		assertEquals(403, response.statusCode());
+		assertEquals(new JSONObject().put("reason", "This token also has the scopes modify. " + ScopeCheck.HOW_TO)
+				.toMap(), new JSONObject(response.body()).toMap());
+		verify(mockVault, never()).issue(anyString());
+	}
+
+	@Test
+	public void testPostKeysWithTokenWithoutScopeClaim() throws Exception {
+		String token = "eyJ0eXAiOiJKV1QifQ.eyJzdWIiOiIzMzUwMzk2In0.c2lnbmF0dXJl";
+		when(mockApi.getMyProfile(token)).thenReturn(new UserProfileInfo("3350396", "researcher"));
+
+		// call under test
+		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
+
+		assertEquals(403, response.statusCode());
+		assertEquals("The gateway cannot read this token's scopes. " + ScopeCheck.HOW_TO,
+				new JSONObject(response.body()).getString("reason"));
+		verify(mockVault, never()).issue(anyString());
+	}
+
+	@Test
 	public void testPostKeysWithSynapseServerError() throws Exception {
 		when(mockApi.getMyProfile(TOKEN)).thenThrow(new SynapseApiException(503, "Synapse is down for maintenance"));
 
@@ -214,8 +246,19 @@ public class KeyServerTest {
 	@Test
 	public void testGetWithUnknownPath() throws Exception {
 		// call under test
-		HttpResponse<String> response = send(request("/").GET());
+		HttpResponse<String> response = send(request("/other").GET());
 
+		assertEquals(404, response.statusCode());
+		assertEquals("Not found", new JSONObject(response.body()).getString("reason"));
+		verifyNoInteractions(mockApi, mockVault);
+	}
+
+	@Test
+	public void testPostWithUnknownPath() throws Exception {
+		// call under test
+		HttpResponse<String> response = send(post("/other"));
+
+		// only / itself is STS
 		assertEquals(404, response.statusCode());
 		verifyNoInteractions(mockApi, mockVault);
 	}
