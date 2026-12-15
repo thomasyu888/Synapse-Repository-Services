@@ -60,8 +60,11 @@ absolute_frontends
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
 # Real AWS answers the stack's fake key with these errors; AWS Emulator, with its auth off, never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
-# The backend's errors when it calls a Sage service that local/settings.xml points at this machine
+# The backend's errors when it calls a Sage service that local/settings.xml points at this machine. The "am I
+# production?" check calls this stack's own API, which a worker's first run can call before the repo WAR has deployed;
+# that timeout names the local API, so it is no call to a Sage service.
 SAGE_SERVICE_ERRORS='Fail to request markdown conversion|Could not fetch prod version info'
+LOCAL_PROD_CHECK="Could not fetch prod version info from $API/"
 STACK_BUILDER_REF=${STACK_BUILDER_REF:-develop}
 export SYNAPSE_LOCAL_UID="$(id -u)" SYNAPSE_LOCAL_GID="$(id -g)"
 export SYNAPSE_LOCAL_HOST_M2="${SYNAPSE_LOCAL_HOST_M2:-$HOME/.m2/repository}"
@@ -398,7 +401,9 @@ case "${1:-}" in
 		if grep -m 5 -E "$REAL_AWS_ERRORS" .state/backend.log; then
 			die "The backend called real AWS (with the fake key, so nothing happened there); see the lines above."
 		fi
-		if grep -m 5 -E "$SAGE_SERVICE_ERRORS" .state/backend.log; then
+		sage_calls=$(grep -E "$SAGE_SERVICE_ERRORS" .state/backend.log | grep -vF "$LOCAL_PROD_CHECK" || true)
+		if [ -n "$sage_calls" ]; then
+			head -n 5 <<<"$sage_calls"
 			die "The backend called a Sage service instead of its local copy; see the lines above."
 		fi
 		echo "  OK    no call reached real AWS or a Sage service (checked the backend's log)"
