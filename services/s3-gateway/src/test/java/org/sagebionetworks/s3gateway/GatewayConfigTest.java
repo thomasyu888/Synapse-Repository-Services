@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -23,7 +24,7 @@ public class GatewayConfigTest {
 	@Test
 	public void testFromEnvironmentWithEmptyEnvironment() {
 		GatewayConfig expected = new GatewayConfig("http://backend:8080/services-repository-develop-SNAPSHOT", 8580,
-				8581, Path.of("/gateway/master.key"), true, 30);
+				8581, Path.of("/gateway/master.key"), true, 30, Set.of());
 
 		// call under test
 		GatewayConfig config = GatewayConfig.fromEnvironment(Map.of());
@@ -34,7 +35,8 @@ public class GatewayConfigTest {
 	@Test
 	public void testFromEnvironmentWithBlankValues() {
 		Map<String, String> env = Map.of("SYNAPSE_ENDPOINT", " ", "S3_GATEWAY_PORT", "", "S3_GATEWAY_KEYS_PORT", "",
-				"S3_GATEWAY_MASTER_KEY_FILE", "", "S3_GATEWAY_ALLOW_ANONYMOUS", "", "S3_GATEWAY_URL_TTL_SECONDS", "");
+				"S3_GATEWAY_MASTER_KEY_FILE", "", "S3_GATEWAY_ALLOW_ANONYMOUS", "", "S3_GATEWAY_URL_TTL_SECONDS", "",
+				"S3_GATEWAY_ALLOWED_APPS", " ");
 
 		// call under test
 		GatewayConfig config = GatewayConfig.fromEnvironment(env);
@@ -47,9 +49,9 @@ public class GatewayConfigTest {
 		Map<String, String> env = Map.of("SYNAPSE_ENDPOINT", "https://repo-prod.prod.sagebase.org/",
 				"S3_GATEWAY_PORT", "9580", "S3_GATEWAY_KEYS_PORT", " 9581 ", "S3_GATEWAY_MASTER_KEY_FILE",
 				"/run/secrets/gateway.key", "S3_GATEWAY_ALLOW_ANONYMOUS", "FALSE", "S3_GATEWAY_URL_TTL_SECONDS", "60",
-				"UNRELATED", "ignored");
+				"S3_GATEWAY_ALLOWED_APPS", " 100001, 100002 100001,", "UNRELATED", "ignored");
 		GatewayConfig expected = new GatewayConfig("https://repo-prod.prod.sagebase.org", 9580, 9581,
-				Path.of("/run/secrets/gateway.key"), false, 60);
+				Path.of("/run/secrets/gateway.key"), false, 60, Set.of("100001", "100002"));
 
 		// call under test
 		GatewayConfig config = GatewayConfig.fromEnvironment(env);
@@ -104,6 +106,16 @@ public class GatewayConfigTest {
 		}).getMessage();
 
 		assertEquals("S3_GATEWAY_URL_TTL_SECONDS: not a whole number of seconds: 14m", message);
+	}
+
+	@Test
+	public void testFromEnvironmentWithAllowedAppNotAClientId() {
+		String message = assertThrows(IllegalArgumentException.class, () -> {
+			// call under test
+			GatewayConfig.fromEnvironment(Map.of("S3_GATEWAY_ALLOWED_APPS", "100001,cirro"));
+		}).getMessage();
+
+		assertEquals("S3_GATEWAY_ALLOWED_APPS: not a Synapse OAuth client ID (digits): cirro", message);
 	}
 
 	@Test

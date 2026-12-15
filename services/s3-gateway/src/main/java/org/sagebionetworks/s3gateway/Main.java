@@ -15,6 +15,7 @@ import org.sagebionetworks.s3gateway.fetch.ObjectFetcher;
 import org.sagebionetworks.s3gateway.keys.AesKeyVault;
 import org.sagebionetworks.s3gateway.keys.KeyServer;
 import org.sagebionetworks.s3gateway.keys.KeyVault;
+import org.sagebionetworks.s3gateway.keys.TokenCheck;
 import org.sagebionetworks.s3gateway.s3.DownloadCache;
 import org.sagebionetworks.s3gateway.s3.RefusingBlobStore;
 import org.sagebionetworks.s3gateway.s3.SynapseBlobStoreLocator;
@@ -69,12 +70,17 @@ public final class Main {
 				// The builder requires a store, used for unsigned requests whenever the locator names none. The
 				// locator always names one, so this one only refuses.
 				.blobStore(new RefusingBlobStore())
+				// Keys have an empty session token, which AWS SDK for Java v2 (Nextflow's) still sends as an empty,
+				// signed x-amz-security-token; s3proxy would answer it, as any x-amz- header it does not know, 501.
+				// Headers it does not know grant nothing here: Synapse decides every read, the stores refuse every
+				// write, and the signature still covers every x-amz- header
+				.ignoreUnknownHeaders(true)
 				.build();
 		// The locator is the proxy's handler's, which build() makes; set before start() so that no request meets
 		// the builder's own identity lookup
 		proxy.setBlobStoreLocator(locator);
 		KeyServer keyServer = new KeyServer(new InetSocketAddress(ALL_INTERFACES, config.keysPort()), vault, api,
-				Clock.systemUTC());
+				new TokenCheck(config.allowedApps()), Clock.systemUTC());
 
 		proxy.start();
 		try {
@@ -85,8 +91,9 @@ public final class Main {
 			throw e;
 		}
 		Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(proxy, keyServer), "s3-gateway-shutdown"));
-		LOG.info("s3-gateway: S3 on port {}, keys and STS on port {}, Synapse at {}, anonymous access {}",
-				proxy.getPort(), keyServer.port(), config.synapseEndpoint(), config.allowAnonymous() ? "on" : "off");
+		LOG.info("s3-gateway: S3 on port {}, keys and STS on port {}, Synapse at {}, anonymous access {}, keys for"
+				+ " personal access tokens and the tokens of apps {}", proxy.getPort(), keyServer.port(),
+				config.synapseEndpoint(), config.allowAnonymous() ? "on" : "off", config.allowedApps());
 	}
 
 	private static void stop(S3Proxy proxy, KeyServer keyServer) {

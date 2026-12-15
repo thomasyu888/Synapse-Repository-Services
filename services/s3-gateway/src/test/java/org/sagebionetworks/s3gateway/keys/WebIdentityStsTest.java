@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -49,8 +50,9 @@ public class WebIdentityStsTest {
 
 	private static final String XMLNS = "https://sts.amazonaws.com/doc/2011-06-15/";
 	private static final Instant NOW = Instant.parse("2026-12-12T12:00:00Z");
-	private static final String TOKEN = ScopeCheckTest.token("view", "download");
+	private static final String TOKEN = TokenCheckTest.token("view", "download");
 	private static final String SESSION = "researcher";
+	private static final String LAUNCHER = "100001";
 	private static final UserProfileInfo RESEARCHER = new UserProfileInfo("3350396", "researcher");
 	private static final IssuedKey KEY = new IssuedKey("SYN2sealed", "the-secret");
 
@@ -65,7 +67,7 @@ public class WebIdentityStsTest {
 	@BeforeEach
 	public void before() throws IOException {
 		keyServer = new KeyServer(new InetSocketAddress("127.0.0.1", 0), mockVault, mockApi,
-				Clock.fixed(NOW, ZoneOffset.UTC));
+				new TokenCheck(Set.of(LAUNCHER)), Clock.fixed(NOW, ZoneOffset.UTC));
 		keyServer.start();
 		client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 	}
@@ -233,14 +235,41 @@ public class WebIdentityStsTest {
 
 	@Test
 	public void testAssumeRoleWithWebIdentityWithTokenOfOtherScopes() throws Exception {
-		String token = ScopeCheckTest.token("view", "download", "modify", "authorize");
+		String token = TokenCheckTest.token("view", "download", "modify", "authorize");
 		when(mockApi.getMyProfile(token)).thenReturn(RESEARCHER);
 
 		// call under test
 		HttpResponse<String> response = post(params("WebIdentityToken", token));
 
 		assertEquals(error(403, "AccessDenied",
-				"This token also has the scopes modify, authorize. " + ScopeCheck.HOW_TO), reply(response));
+				"This token also has the scopes modify, authorize. " + TokenCheck.HOW_TO), reply(response));
+		verify(mockVault, never()).issue(anyString(), any(Instant.class));
+	}
+
+	@Test
+	public void testAssumeRoleWithWebIdentityWithListedAppToken() throws Exception {
+		// a launcher's token, narrowed to view and download when it refreshed
+		String token = TokenCheckTest.appToken(LAUNCHER, "download", "view");
+		when(mockApi.getMyProfile(token)).thenReturn(RESEARCHER);
+		when(mockVault.issue(token, NOW.plusSeconds(3600))).thenReturn(KEY);
+
+		// call under test
+		HttpResponse<String> response = post(params("WebIdentityToken", token, "RoleSessionName", "3350396"));
+
+		assertEquals(200, response.statusCode());
+		assertEquals("SYN2sealed", text(xml(response.body()), "AccessKeyId"));
+	}
+
+	@Test
+	public void testAssumeRoleWithWebIdentityWithAppNotListed() throws Exception {
+		String token = TokenCheckTest.appToken("100002", "view", "download");
+		when(mockApi.getMyProfile(token)).thenReturn(RESEARCHER);
+
+		// call under test
+		HttpResponse<String> response = post(params("WebIdentityToken", token));
+
+		assertEquals(error(403, "AccessDenied", "This token belongs to the Synapse app 100002, which this gateway does"
+				+ " not give S3 keys to. " + TokenCheck.HOW_TO), reply(response));
 		verify(mockVault, never()).issue(anyString(), any(Instant.class));
 	}
 

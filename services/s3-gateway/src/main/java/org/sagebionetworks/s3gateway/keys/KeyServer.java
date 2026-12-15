@@ -26,8 +26,9 @@ import com.sun.net.httpserver.HttpServer;
  * <ul>
  * <li>{@code POST /keys} with {@code Authorization: Bearer <Synapse token>} answers 200
  * {@code {"accessKeyId", "secretAccessKey", "userId", "userName"}} for a token Synapse accepts whose scopes are only
- * {@code view} and {@code download} ({@link ScopeCheck}), 401 {@code {"reason"}} for one Synapse refuses, and 403
- * {@code {"reason"}} for one with other scopes. Its keys work as long as the token does;</li>
+ * {@code view} and {@code download}, and that is a personal access token or a listed app's ({@link TokenCheck}), 401
+ * {@code {"reason"}} for one Synapse refuses, and 403 {@code {"reason"}} for one {@link TokenCheck} refuses. Its keys
+ * work as long as the token does;</li>
  * <li>{@code POST /} answers STS's {@code AssumeRoleWithWebIdentity} with keys that expire
  * ({@link WebIdentitySts});</li>
  * <li>{@code GET /health} answers 200 {@code {"status": "ok"}}.</li>
@@ -47,6 +48,7 @@ public class KeyServer {
 	private final InetSocketAddress address;
 	private final KeyVault vault;
 	private final SynapseApi api;
+	private final TokenCheck tokenCheck;
 	private final WebIdentitySts sts;
 
 	private HttpServer server;
@@ -56,11 +58,12 @@ public class KeyServer {
 	 * @param address where to listen; port 0 picks a free port, which {@link #port()} then reports
 	 * @param clock    when STS keys are issued, from which they expire
 	 */
-	public KeyServer(InetSocketAddress address, KeyVault vault, SynapseApi api, Clock clock) {
+	public KeyServer(InetSocketAddress address, KeyVault vault, SynapseApi api, TokenCheck tokenCheck, Clock clock) {
 		this.address = address;
 		this.vault = vault;
 		this.api = api;
-		this.sts = new WebIdentitySts(vault, api, clock);
+		this.tokenCheck = tokenCheck;
+		this.sts = new WebIdentitySts(vault, api, tokenCheck, clock);
 	}
 
 	/** Binds the address and starts answering. */
@@ -146,7 +149,7 @@ public class KeyServer {
 			sendJson(exchange, 502, reason("Synapse could not be reached"));
 			return;
 		}
-		Optional<String> refusal = ScopeCheck.refusal(token);
+		Optional<String> refusal = tokenCheck.refusal(token);
 		if (refusal.isPresent()) {
 			sendJson(exchange, 403, reason(refusal.get()));
 			return;

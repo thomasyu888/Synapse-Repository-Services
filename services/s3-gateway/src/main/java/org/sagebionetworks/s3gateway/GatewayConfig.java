@@ -8,8 +8,12 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.sagebionetworks.s3gateway.keys.AesKeyVault;
 
@@ -23,9 +27,11 @@ import org.sagebionetworks.s3gateway.keys.AesKeyVault;
  * @param allowAnonymous  whether unsigned requests become anonymous Synapse calls
  * @param urlTtlSeconds   how long a download URL Synapse issued is reused, and so how long a revoked token or a
  *                        lost permission can still fetch a file already downloaded; under the URL's own life (900 s)
+ * @param allowedApps     the client IDs of the Synapse OAuth apps whose access tokens may become S3 keys; empty for
+ *                        personal access tokens only
  */
 public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path masterKeyFile, boolean allowAnonymous,
-		long urlTtlSeconds) {
+		long urlTtlSeconds, Set<String> allowedApps) {
 
 	public static final String SYNAPSE_ENDPOINT = "SYNAPSE_ENDPOINT";
 	public static final String PORT = "S3_GATEWAY_PORT";
@@ -33,6 +39,7 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 	public static final String MASTER_KEY_FILE = "S3_GATEWAY_MASTER_KEY_FILE";
 	public static final String ALLOW_ANONYMOUS = "S3_GATEWAY_ALLOW_ANONYMOUS";
 	public static final String URL_TTL_SECONDS = "S3_GATEWAY_URL_TTL_SECONDS";
+	public static final String ALLOWED_APPS = "S3_GATEWAY_ALLOWED_APPS";
 
 	public static final String DEFAULT_SYNAPSE_ENDPOINT = "http://backend:8080/services-repository-develop-SNAPSHOT";
 	public static final int DEFAULT_PORT = 8580;
@@ -42,6 +49,8 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 	public static final long DEFAULT_URL_TTL_SECONDS = 30;
 
 	private static final int MAX_PORT = 65535;
+	private static final Pattern CLIENT_ID = Pattern.compile("[0-9]{1,19}");
+	private static final Pattern LIST_SEPARATOR = Pattern.compile("[,\\s]+");
 
 	/**
 	 * Reads the settings from the environment.
@@ -60,7 +69,9 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 				valueOf(env, ALLOW_ANONYMOUS, Boolean.toString(DEFAULT_ALLOW_ANONYMOUS)));
 		long urlTtlSeconds = parseSeconds(URL_TTL_SECONDS,
 				valueOf(env, URL_TTL_SECONDS, Long.toString(DEFAULT_URL_TTL_SECONDS)));
-		return new GatewayConfig(synapseEndpoint, port, keysPort, masterKeyFile, allowAnonymous, urlTtlSeconds);
+		Set<String> allowedApps = parseClientIds(ALLOWED_APPS, valueOf(env, ALLOWED_APPS, ""));
+		return new GatewayConfig(synapseEndpoint, port, keysPort, masterKeyFile, allowAnonymous, urlTtlSeconds,
+				allowedApps);
 	}
 
 	/**
@@ -96,12 +107,18 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 		return masterKey;
 	}
 
-	private static String valueOf(Map<String, String> env, String name, String defaultValue) {
+	/** The variable's value, stripped, or the default when it is missing or blank. */
+	public static String valueOf(Map<String, String> env, String name, String defaultValue) {
 		String value = env.get(name);
 		return value == null || value.isBlank() ? defaultValue : value.strip();
 	}
 
-	private static String parseEndpoint(String name, String value) {
+	/**
+	 * An http or https URL, without a trailing slash.
+	 *
+	 * @throws IllegalArgumentException naming the variable, for anything else
+	 */
+	public static String parseEndpoint(String name, String value) {
 		URI uri;
 		try {
 			uri = new URI(value);
@@ -116,7 +133,12 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 		return value.replaceAll("/+$", "");
 	}
 
-	private static int parsePort(String name, String value) {
+	/**
+	 * A port number, 0 to 65535.
+	 *
+	 * @throws IllegalArgumentException naming the variable, for anything else
+	 */
+	public static int parsePort(String name, String value) {
 		int port;
 		try {
 			port = Integer.parseInt(value);
@@ -136,6 +158,20 @@ public record GatewayConfig(String synapseEndpoint, int port, int keysPort, Path
 		case "false" -> false;
 		default -> throw new IllegalArgumentException(name + ": must be true or false, was: " + value);
 		};
+	}
+
+	private static Set<String> parseClientIds(String name, String value) {
+		Set<String> ids = new LinkedHashSet<>();
+		for (String id : LIST_SEPARATOR.split(value.strip())) {
+			if (id.isEmpty()) {
+				continue;
+			}
+			if (!CLIENT_ID.matcher(id).matches()) {
+				throw new IllegalArgumentException(name + ": not a Synapse OAuth client ID (digits): " + id);
+			}
+			ids.add(id);
+		}
+		return Collections.unmodifiableSet(ids);
 	}
 
 	private static long parseSeconds(String name, String value) {

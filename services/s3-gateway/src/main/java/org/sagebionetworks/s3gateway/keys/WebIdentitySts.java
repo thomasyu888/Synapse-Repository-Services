@@ -33,9 +33,9 @@ import com.sun.net.httpserver.HttpExchange;
  * <p>
  * It is not AWS's STS and issues no AWS credentials: the keys it answers are this gateway's own, the token sealed with
  * an expiry, as {@code POST /keys} issues them without one. The token must be one Synapse accepts, with no scopes but
- * {@code view} and {@code download} ({@link ScopeCheck}), and the session name must be its user's Synapse user name or
- * ID. The session token is empty, so clients sign with the key alone and send no {@code x-amz-security-token}, which
- * s3proxy would refuse.
+ * {@code view} and {@code download}, a personal access token or a listed app's ({@link TokenCheck}), and the session
+ * name must be its user's Synapse user name or ID. The session token is empty: most clients then send no
+ * {@code x-amz-security-token}, and the S3 endpoint ignores the empty one AWS SDK for Java v2 sends.
  * <p>
  * Requests are AWS query-protocol forms on {@code POST /}; answers and errors are STS's XML.
  */
@@ -65,11 +65,13 @@ class WebIdentitySts {
 
 	private final KeyVault vault;
 	private final SynapseApi api;
+	private final TokenCheck tokenCheck;
 	private final Clock clock;
 
-	WebIdentitySts(KeyVault vault, SynapseApi api, Clock clock) {
+	WebIdentitySts(KeyVault vault, SynapseApi api, TokenCheck tokenCheck, Clock clock) {
 		this.vault = vault;
 		this.api = api;
+		this.tokenCheck = tokenCheck;
 		this.clock = clock;
 	}
 
@@ -133,7 +135,7 @@ class WebIdentitySts {
 		}
 
 		UserProfileInfo profile = verify(token);
-		Optional<String> refusal = ScopeCheck.refusal(token);
+		Optional<String> refusal = tokenCheck.refusal(token);
 		if (refusal.isPresent()) {
 			throw new StsError(403, "AccessDenied", refusal.get());
 		}

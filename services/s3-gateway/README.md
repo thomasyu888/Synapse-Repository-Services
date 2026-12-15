@@ -58,10 +58,15 @@ Reads only: `ListObjectsV2` (and `ListObjects`, which s3proxy serves from it), `
 
 Two ways to get a key, both on port 8581, both for a Synapse token:
 
-- **What they accept:** a token Synapse accepts whose scopes are only `view` and `download` (or fewer): a personal
-  access token made with just those. A token with any other scope, such as the session token Synapse's sign-in gives
-  (`modify`, `authorize` and more), gets no key: a key can only list and download, and one made of such a token would
-  let whoever holds it, or a compromised gateway, change things in Synapse as the user.
+- **What they accept** (`keys.TokenCheck`), a token Synapse accepts that is:
+  - **only `view` and `download`** (or fewer). A token with any other scope, such as the session token Synapse's
+    sign-in gives (`modify`, `authorize` and more), gets no key: a key can only list and download, and one made of
+    such a token would let whoever holds it, or a compromised gateway, change things in Synapse as the user;
+  - **the user's own personal access token, or the access token of a listed app** (`S3_GATEWAY_ALLOWED_APPS`, the
+    Synapse OAuth client IDs; a token's app is its `aud` claim). Every app a user ever approved holds tokens for that
+    user; the list keeps keys to the apps meant to read through the gateway, such as the launcher below. An app gets
+    such a token by asking for `offline_access` at consent and then refreshing with `scope=view download`: Synapse
+    narrows the new access token to those, and the refresh token keeps the rest.
 - **What a key is:**
   - The access key ID is the token, sealed (AES-256-GCM) with the gateway's master key, with the key's expiry when it
     has one.
@@ -117,15 +122,76 @@ sts =
 - **The role** is the one above and no other. It grants nothing: what a key reaches is what Synapse lets the user
   reach. `Policy`, `PolicyArns` and any other parameter are refused, since ignoring them would issue other keys than
   were asked for.
-- **The answer** is STS's XML, with an empty `SessionToken`: clients then sign with the key alone and send no
-  `x-amz-security-token`, which s3proxy refuses without its own STS. Tried with the AWS CLI (2.13) and boto3; an SDK
-  that sends the header even when empty would be refused.
+- **The answer** is STS's XML, with an empty `SessionToken`: clients then sign with the key alone. botocore (the AWS
+  CLI, boto3) and the Go and JS v3 SDKs send no `x-amz-security-token`; AWS SDK for Java v2's synchronous client
+  (Nextflow's, 2.33 to 2.60) sends it empty, and signed. s3proxy answers any `x-amz-` header it does not know with
+  501, so the gateway sets `ignoreUnknownHeaders`: such headers grant nothing here, since Synapse decides every read
+  and every write is refused, and an unsigned one is still refused (403).
 - **Errors** are STS's: `InvalidIdentityToken` (400) for a token Synapse refuses, `IDPCommunicationError` (400) when
   Synapse cannot be asked (AWS clients retry both), `AccessDenied` (403) for other scopes or another role,
   `ValidationError` (400) for a session name that is not the user's or a malformed request, and `MissingAction` and
   `InvalidAction` (400).
 
 `GET /health` answers `200 {"status": "ok"}`.
+
+## The launcher: runs that act as their user
+
+`launcher.LauncherMain`, in the same jar, is a reference for the service that starts a workflow run (on Cirro, say)
+as the Synapse user who asks, so that the run reads through the gateway with Synapse's checks for that user, for as
+long as it runs. It is that user's Synapse OAuth app, holds no master key, and calls the gateway only at its STS.
+
+1. `GET /start` sends the browser to Synapse's consent page for the app, asking for
+   `openid view download offline_access`. The user is signed in to Synapse, so it asks only to allow, and only the
+   first time: Synapse remembers consent for a year per user, app and scopes. The answer also sets a cookie for
+   `/callback`, `launcher-<state>`, holding a secret that is in no URL.
+2. Synapse sends the browser back to `GET /callback?code=&state=`. Without the cookie of that start the launcher
+   refuses (400) before it redeems the code, so neither a start link someone else made nor someone else's code
+   starts a run in this browser. Otherwise it redeems the code for a refresh token and answers the run:
+   `{"runId", "userId", "userName", "credentialsUrl", "authorizationToken", "s3Endpoint"}`. A workflow service gets
+   those, never a Synapse token. The run acts as its user on whatever they may read (Synapse decides each file);
+   what it works on is the workflow service's to say.
+3. The run's AWS clients get keys from `GET /runs/{id}/credentials` with `Authorization: <authorizationToken>`: set
+   `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN`, and they renew keys themselves. The
+   answer is the container credentials format, `{"AccessKeyId", "SecretAccessKey", "Token": "", "Expiration"}`; AWS
+   SDKs take an http URL only on loopback, so a run off the machine needs https.
+   - Each key is the gateway's, for 1 hour, of an access token the launcher got by refreshing with
+     `scope=view download`, which `TokenCheck` accepts. A key with more than 20 minutes left is handed out again
+     (AWS SDKs ask 15 minutes before expiry).
+   - Synapse's access tokens last 72 hours, so the launcher refreshes when 2 hours are left, keeping the refresh
+     token Synapse rotates in. A run lasts as long as that refresh token is used: a week-long workflow refreshes three
+     times.
+   - Answers: 401 for another secret, 404 for a run that ended, 403 when Synapse answers the refresh with 400 (the
+     user revoked the app in Synapse's settings, or the token lapsed) or the gateway refuses the run's token (the run
+     then ends), 503 while Synapse throttles the launcher, 502 for the rest (outages, or Synapse refusing the
+     launcher's own client), after which the run is kept.
+4. `DELETE /runs/{id}`, same header: revokes the refresh token, which ends its access tokens and so the keys made of
+   them, at once. 204; 502, with the run kept, when Synapse cannot confirm it.
+
+**Revocation.** The launcher revokes with the run's latest access token (`token_type_hint=access_token`): Synapse
+then revokes the refresh token it names by ID, which rotation keeps, and falls back to the refresh token itself once
+that access token has expired. It does so for every run that ends, not only at `DELETE`: when Synapse or the gateway
+refuse the run, when a start fails after its code was redeemed, and for every run when the launcher stops (up to 15
+seconds). Synapse keeps at most 100 refresh tokens per user and app and drops the least recently used for a new one,
+so tokens left behind would end that user's oldest runs.
+
+**Limits.**
+- A refresh whose answer is lost on the way (Synapse rotated the token, the launcher never saw the new one) ends the
+  run at the next refresh: Synapse has no way to ask for the same rotation twice. The revocation above still reaches
+  the token the launcher missed.
+- `/start` needs no sign-in, so anyone who can reach the launcher can fill its 1,000 open consents for 10 minutes. A
+  service for real use limits starts per client, or sits behind the workflow service's own sign-in.
+- Runs are kept in memory, so a restart ends them. A service for real use keeps them in a store that encrypts the
+  refresh tokens, starts the workflow itself (the `/callback` answer goes to the workflow service, not the browser),
+  and ends the run when the workflow does.
+
+| Variable | Default | |
+|---|---|---|
+| `SYNAPSE_ENDPOINT` | as the gateway's | The launcher appends `/auth/v1` and `/repo/v1` |
+| `S3_LAUNCHER_PORT` | `8582` | On all interfaces |
+| `S3_LAUNCHER_PUBLIC_URL` | `http://127.0.0.1:8582` | Where browsers and runs reach it; the app's redirect URI is `<this>/callback`. With `https`, its cookie is `Secure` |
+| `S3_LAUNCHER_STS_URL` | `http://s3-gateway:8581` | The gateway's keys port |
+| `S3_LAUNCHER_S3_ENDPOINT` | `http://127.0.0.1:8580` | The gateway as runs reach it, handed to them |
+| `S3_LAUNCHER_APP_FILE` | `/launcher/app.env` | `S3_LAUNCHER_CLIENT_ID=<id>` and `S3_LAUNCHER_CLIENT_SECRET=<secret>` lines: a verified Synapse OAuth app whose redirect URI is the launcher's |
 
 ## Configuration (environment)
 
@@ -136,6 +202,7 @@ sts =
 | `S3_GATEWAY_KEYS_PORT` | `8581` | `POST /keys`, STS on `POST /`, `GET /health` |
 | `S3_GATEWAY_MASTER_KEY_FILE` | `/gateway/master.key` | Base64 of at least 32 random bytes; required |
 | `S3_GATEWAY_ALLOW_ANONYMOUS` | `true` | Unsigned requests become anonymous Synapse calls, so only open data with public READ |
+| `S3_GATEWAY_ALLOWED_APPS` | (none) | The Synapse OAuth apps, by client ID (commas or spaces between), whose access tokens may become keys besides personal access tokens |
 | `S3_GATEWAY_URL_TTL_SECONDS` | `30` | How long a URL Synapse issued is reused, and a bucket name or path remembered: one download record per user, file and version this often, and how long a revoked token or lost permission can still fetch a file just fetched. Under 900 s, the URL's own life |
 
 ## Classes and constructors
@@ -149,10 +216,16 @@ sts =
 | `s3.ProjectLister` (package-private) | `(SynapseApi api, String tokenOrNull)`, with `list(projectId, prefix, rollUpFolders, afterOrNull, maxKeys)` |
 | `s3.SynapseBlobStoreLocator implements org.gaul.s3proxy.BlobStoreLocator` | `(KeyVault vault, SynapseApi api, ObjectFetcher fetcher, DownloadCache cache, boolean allowAnonymous, java.time.Clock clock)` |
 | `keys.AesKeyVault implements KeyVault` | `(byte[] masterKey)`, at least 32 bytes |
-| `keys.KeyServer` | `(java.net.InetSocketAddress address, KeyVault vault, SynapseApi api, java.time.Clock clock)`, with `start()`, `stop()`, `port()` |
-| `keys.ScopeCheck` | `static Optional<String> refusal(String token)`: why a token may not become a key |
+| `keys.KeyServer` | `(java.net.InetSocketAddress address, KeyVault vault, SynapseApi api, TokenCheck tokenCheck, java.time.Clock clock)`, with `start()`, `stop()`, `port()` |
+| `keys.TokenCheck` | `(java.util.Set<String> allowedApps)`, with `Optional<String> refusal(String token)`: why a token may not become a key |
 | `GatewayConfig` | `static GatewayConfig fromEnvironment(java.util.Map<String, String> env)` |
 | `Main` | `main(String[])` |
+| `launcher.SynapseOAuth` | `(URI endpoint, java.net.http.HttpClient http, OAuthApp app, java.time.Clock clock)`, with `authorizationEndpoint()`, `exchangeCode(code, redirectUri)`, `refresh(refreshToken, scope)`, `revoke(refreshToken)`, `revokeWithAccessToken(accessToken)` |
+| `launcher.GatewayStsClient` | `(URI stsUrl, java.net.http.HttpClient http)`, with `assumeRole(token, sessionName, duration)` |
+| `launcher.Launcher` | `(SynapseOAuth oauth, SynapseApi api, GatewayStsClient sts, String clientId, String publicUrl, String s3Endpoint, java.time.Clock clock, java.security.SecureRandom random)`, with `start()` (a `Consent`: URL, state, browser secret), `complete(code, state, browserSecret)`, `credentials(runId, secret)`, `end(runId, secret)`, `endAll(timeout)` |
+| `launcher.LauncherServer` | `(java.net.InetSocketAddress address, Launcher launcher, boolean secureCookies)`, with `start()`, `stop()`, `port()` |
+| `launcher.LauncherConfig` | `static LauncherConfig fromEnvironment(java.util.Map<String, String> env)`, with `readApp()` |
+| `launcher.LauncherMain` | `main(String[])`: `java -cp s3-gateway.jar org.sagebionetworks.s3gateway.launcher.LauncherMain` |
 
 All classes are in `org.sagebionetworks.s3gateway`.
 

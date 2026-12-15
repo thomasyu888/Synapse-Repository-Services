@@ -19,6 +19,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
 
 import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
@@ -35,7 +36,8 @@ import org.sagebionetworks.s3gateway.synapse.UserProfileInfo;
 @ExtendWith(MockitoExtension.class)
 public class KeyServerTest {
 
-	private static final String TOKEN = ScopeCheckTest.token("view", "download");
+	private static final String TOKEN = TokenCheckTest.token("view", "download");
+	private static final String LAUNCHER = "100001";
 
 	@Mock
 	private KeyVault mockVault;
@@ -48,7 +50,7 @@ public class KeyServerTest {
 	@BeforeEach
 	public void before() throws IOException {
 		keyServer = new KeyServer(new InetSocketAddress("127.0.0.1", 0), mockVault, mockApi,
-				Clock.fixed(Instant.parse("2026-12-12T12:00:00Z"), ZoneOffset.UTC));
+				new TokenCheck(Set.of(LAUNCHER)), Clock.fixed(Instant.parse("2026-12-12T12:00:00Z"), ZoneOffset.UTC));
 		keyServer.start();
 		client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 	}
@@ -140,15 +142,42 @@ public class KeyServerTest {
 
 	@Test
 	public void testPostKeysWithTokenOfOtherScopes() throws Exception {
-		String token = ScopeCheckTest.token("view", "download", "modify");
+		String token = TokenCheckTest.token("view", "download", "modify");
 		when(mockApi.getMyProfile(token)).thenReturn(new UserProfileInfo("3350396", "researcher"));
 
 		// call under test
 		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
 
 		assertEquals(403, response.statusCode());
-		assertEquals(new JSONObject().put("reason", "This token also has the scopes modify. " + ScopeCheck.HOW_TO)
+		assertEquals(new JSONObject().put("reason", "This token also has the scopes modify. " + TokenCheck.HOW_TO)
 				.toMap(), new JSONObject(response.body()).toMap());
+		verify(mockVault, never()).issue(anyString());
+	}
+
+	@Test
+	public void testPostKeysWithListedAppToken() throws Exception {
+		String token = TokenCheckTest.appToken(LAUNCHER, "view", "download");
+		when(mockApi.getMyProfile(token)).thenReturn(new UserProfileInfo("3350396", "researcher"));
+		when(mockVault.issue(token)).thenReturn(new IssuedKey("SYN1sealed", "the-secret"));
+
+		// call under test
+		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
+
+		assertEquals(200, response.statusCode());
+		assertEquals("SYN1sealed", new JSONObject(response.body()).getString("accessKeyId"));
+	}
+
+	@Test
+	public void testPostKeysWithAppNotListed() throws Exception {
+		String token = TokenCheckTest.appToken("100002", "view", "download");
+		when(mockApi.getMyProfile(token)).thenReturn(new UserProfileInfo("3350396", "researcher"));
+
+		// call under test
+		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
+
+		assertEquals(403, response.statusCode());
+		assertEquals("This token belongs to the Synapse app 100002, which this gateway does not give S3 keys to. "
+				+ TokenCheck.HOW_TO, new JSONObject(response.body()).getString("reason"));
 		verify(mockVault, never()).issue(anyString());
 	}
 
@@ -161,7 +190,7 @@ public class KeyServerTest {
 		HttpResponse<String> response = send(post("/keys").header("Authorization", "Bearer " + token));
 
 		assertEquals(403, response.statusCode());
-		assertEquals("The gateway cannot read this token's scopes. " + ScopeCheck.HOW_TO,
+		assertEquals("The gateway cannot read this token's scopes. " + TokenCheck.HOW_TO,
 				new JSONObject(response.body()).getString("reason"));
 		verify(mockVault, never()).issue(anyString());
 	}
