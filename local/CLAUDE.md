@@ -1,6 +1,6 @@
 # local/: the local Synapse stack
 
-`./local/synapse` runs this checkout as a Synapse stack on MySQL and LocalStack, with no AWS account; `local/README.md` is the reference for people and agents alike.
+`./local/synapse` runs this checkout as a Synapse stack on MySQL and AWS Emulator, with no AWS account; `local/README.md` is the reference for people and agents alike.
 
 - `up` takes 15 to 40 minutes, longer than a foreground command may run: run it in the background and wait for it to exit. Re-running it is safe; on a running stack it rebuilds, restarts the backend and keeps the data.
 - After a Java change, `./local/synapse restart backend`; `restart web` or `restart monorepo` for a frontend. A branch that changes a table's columns needs `down`, then `up`.

@@ -2,7 +2,7 @@
 
 `./local/synapse up` builds this checkout and runs it as a complete Synapse backend on your machine: the repo, auth and file services and every worker, including the timer workers.
 It also builds and serves the frontends that use it: the synapse.org web client, the sign-in app and Synapse's OAuth consent page (see "The frontends").
-MySQL runs in a container, and LocalStack stands in for AWS, so the stack needs and calls no AWS account.
+MySQL runs in a container, and AWS Emulator stands in for AWS, so the stack needs and calls no AWS account.
 The few outside systems it still reaches, all public and read-only, are listed under "How each integration point is set".
 It is for trying a branch end to end before it reaches a real stack, from the REST API, the Python or Java client, or the integration tests.
 
@@ -47,7 +47,7 @@ Switches:
 | `SYNAPSE_LOCAL_HOST_M2` | `local/.env` or your shell | The Maven cache the build reads and never writes (`~/.m2/repository`) |
 | `SYNAPSE_LOCAL_REACT_CLIENT` | `local/.env` or your shell | `1` builds the web client with synapse-react-client from your synapse-web-monorepo checkout, in place of its release ("Your synapse-react-client in the web client") |
 | `SYNAPSE_LOCAL_DEBUG` | `local/.env` or your shell | `1` lets a debugger attach to the backend on `127.0.0.1:8989`, and to `it --debug`'s tests on `127.0.0.1:5005` ("Debugging from your IDE"); it takes effect on `up` |
-| `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: LocalStack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
+| `org.sagebionetworks.opensearch.enabled`, `.bedrock.enabled`, `.grid.websocket.enabled` | `local/settings.xml` | `false`: the stack has no OpenSearch, Bedrock or API Gateway websockets, so search, the AI agents and grid real-time sessions are off ("How each integration point is set") |
 | `org.sagebionetworks.request.throttle.enabled` | `local/settings.xml` | `false`, so one developer's bursts are not throttled; `true` turns the per-user throttles on |
 
 ## What you need
@@ -123,7 +123,7 @@ Its checkout needs the `org.sagebionetworks.web.client.connect.src` property, wi
 The web client is built in a container (about 15 minutes the first time, 4 after that), so the build writes only its usual `target/`, `node/` and `node_modules/` into that checkout, and keeps pnpm's store in `local/.cache`.
 It leaves out GWT's compile report (`-Dgwt.compiler.compileReport=false`), several hundred MB that nothing here reads.
 The build compiles one browser permutation, so open it in Chrome, Edge or Safari; Firefox cannot load it.
-It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and LocalStack through `org.sagebionetworks.web.client.connect.src`.
+It runs in the backend's network, so its server-side calls to `localhost:8080` reach the backend, and its page may call the local API and the emulator through `org.sagebionetworks.web.client.connect.src`.
 Later commands, such as `restart` or `verify`, keep the web client until `down`.
 
 To sign in, use the sign-in app (below), which the web client sends a user to. With `SYNAPSE_LOCAL_MONOREPO=none`, set the cookie `org.sagebionetworks.security.user.login.token` on `localhost:8888` to a test user's access token instead.
@@ -165,14 +165,14 @@ Later commands keep them until `down`.
 | Admin | HTTP basic `admin:<secret>` on `GET /repo/v1/admin/user/1/token`, which returns an access token. The secret is in `local/.state/admin-secret`, made for each stack, since any web page open in a browser could use a well-known one; the docker-registry and CloudMailIn listeners take it too |
 | Test users | `local/.state/users.json`, and `local/.state/user.json` for `local-user`; see below |
 | Python client | `synapseclient.Synapse(configPath="local/.state/synapseConfig")`, then `login()`, or `synapse --configPath local/.state/synapseConfig ...`, is the test user on the stack. Without `configPath`, synapseclient reads `~/.synapseConfig`, which points at synapse.org |
-| LocalStack | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
+| AWS (AWS Emulator) | `http://localhost.localstack.cloud:4566` (public DNS resolves the name to 127.0.0.1) |
 | Web client | `http://localhost:8888` |
 | Sign-in app and OAuth consent page | `http://127.0.0.1:3000` and `http://127.0.0.1:3010` |
 
 The context path `/services-repository-develop-SNAPSHOT` is part of the stack's own address: the stack builds its endpoints and its OAuth issuer from it.
 
 The stack is `dev`, instance `local`.
-Its queues and topics are `dev-local-*`, and its buckets are the dev stack's names, such as `devdata.sagebase.org`, in LocalStack.
+Its queues and topics are `dev-local-*`, and its buckets are the dev stack's names, such as `devdata.sagebase.org`, in the emulator.
 
 ## Test users
 
@@ -215,7 +215,7 @@ The demo's users, with their names, IDs and passwords, are in `local/.state/demo
 
 Each tier project is in each demo user's favorites, since search is off.
 `seed --demo` keeps a finished demo, and makes one that stopped partway again; `down` deletes it with the rest of the data.
-`verify` then also checks who may download and query each tier, each committee's queue, and that the notifications the requests send are in LocalStack's S3 (`devdata.sagebase.org`, one `<recipient>.json` each), each to a test user.
+`verify` then also checks who may download and query each tier, each committee's queue, and that the notifications the requests send are in the emulator's S3 (`devdata.sagebase.org`, one `<recipient>.json` each), each to a test user.
 
 ## Debugging from your IDE
 
@@ -235,13 +235,14 @@ Outside the local stack, `mvn cargo:run -Dorg.sagebionetworks.integration.jvmarg
 
 ## How each integration point is set
 
-Each AWS service or outside system the backend uses is either emulated by LocalStack or turned off by a stack property in `local/settings.xml`.
+Each AWS service or outside system the backend uses is either emulated by AWS Emulator or turned off by a stack property in `local/settings.xml`.
 
 | Integration point | In the local stack | How |
 |---|---|---|
-| S3, SQS, SNS, Firehose, KMS, STS, SES, CloudWatch | LocalStack | `AWS_ENDPOINT_URL` in `local/compose.yml`, which the SDK v2 clients and `AwsClientFactory`'s v1 clients follow, and `AWS_ENDPOINT_URL_S3` for the SDK v2's S3 requests, since LocalStack takes their virtual-hosted addressing only under `s3.localhost.localstack.cloud` |
-| Buckets, topics, queues and Firehose streams | Created on every LocalStack start | `local/localstack-provision.py`, from Synapse-Stack-Builder's own lists (`STACK_BUILDER_DIR` or `STACK_BUILDER_REF`), and `dev.external.s3.test.sagebase.org`, which the integration tests use as a user's own bucket |
-| Access records and snapshots | Files in LocalStack's `dev.log.sagebase.org`, under each stream's name | The Firehose streams above |
+| S3, SQS, SNS, Firehose, KMS, STS, SES, CloudWatch | [AWS Emulator](https://github.com/aws/aws-emulator), with its auth off, built from AWS's signed package at `SYNAPSE_LOCAL_AWS_EMULATOR_VERSION`, on a network with no way out | `AWS_ENDPOINT_URL` in `local/compose.yml`, which the SDK v2 clients and `AwsClientFactory`'s v1 clients follow, and `AWS_ENDPOINT_URL_S3` for the SDK v2's S3 requests, which name the bucket in the host |
+| The endpoint, `http://localhost.localstack.cloud:4566` | An nginx front, `aws`, on plain HTTP in front of the emulator's HTTPS | `local/aws-emulator/nginx.conf`, which also makes up for what the emulator does differently from AWS: it writes queue URLs as `https://`, stores SDK v1's chunk-signed uploads as sent, takes the bucket only in the path, and refuses every request from a page on another origin. The name is LocalStack's, whose public DNS resolves it and its subdomains to 127.0.0.1 |
+| Buckets, topics, queues and Firehose streams | Created by the `provision` service before the backend starts, and again by every `up` on a running stack | `local/aws-provision.py`, from Synapse-Stack-Builder's own lists (`STACK_BUILDER_DIR` or `STACK_BUILDER_REF`), and `dev.external.s3.test.sagebase.org`, which the integration tests use as a user's own bucket. As in AWS, each queue's policy lets its topics send to it, and Firehose delivers as a role that may write its bucket |
+| Access records and snapshots | Files in the emulator's `dev.log.sagebase.org`, under each stream's name | The Firehose streams above |
 | MySQL, main and tables databases | A MySQL 8.4 container | `org.sagebionetworks.repository.database.*` and `table.cluster.*` |
 | OpenSearch (search, search indexes, semantic search) | Off: the search index worker logs a failure for each entity and wiki change, and carries on | `org.sagebionetworks.opensearch.enabled=false` |
 | Bedrock agents and AgentCore (the AI assistant, code interpreter) | Off | `org.sagebionetworks.bedrock.enabled=false` |
@@ -255,22 +256,24 @@ Each AWS service or outside system the backend uses is either emulated by LocalS
 | The latest Terms of Service version | Read from GitHub (`Sage-Bionetworks/Sage-Governance-Documents`) | None |
 | Sign-in through Google, ORCID and the other identity providers | Their public discovery documents are read, but sign-in through them is not set up | None |
 | The lists of buckets, topics and queues | Read from GitHub's Synapse-Stack-Builder by every `up`, unless `STACK_BUILDER_DIR` names a checkout | `STACK_BUILDER_REF` |
-| Downloads through CloudFront | Off, so downloads are presigned LocalStack URLs | The `DATA_DOWNLOAD_THROUGH_CLOUDFRONT` feature, turned off by `local/seed.py` |
+| Downloads through CloudFront | Off, so downloads are presigned URLs of the emulator's S3 | The `DATA_DOWNLOAD_THROUGH_CLOUDFRONT` feature, turned off by `local/seed.py` |
 | `//` in request paths | Merged by an nginx front door, as production's proxy does | `local/nginx.conf` |
 
 Every property defaults to what a real stack uses, so none of this changes a stack that does not set it.
 A feature that is off fails when it is called, and the rest of the stack works without it.
 
-LocalStack's state is in memory, so a LocalStack that stops, as on a Docker restart, or that compose recreates for a change to its configuration, comes back empty under a database that still names its files.
+The emulator's state is in memory, so an emulator that stops, as on a Docker restart, or that compose recreates for a change to its configuration, comes back empty under a database that still names its files.
 `up` then stops, and says to run `./local/synapse down` and then `up`, so that the database and S3 start empty together.
+The nginx front keeps no state, so a change to it takes effect on the next `up`.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
 | `up` says a port is in use | It names the port and the container or process that holds it. Stop that, and run `up` again |
-| `up` says LocalStack is unhealthy | Provisioning failed: `docker compose -f local/compose.yml logs localstack` names the error |
-| `up` says LocalStack stopped, or was recreated, and lost the stack's files | LocalStack keeps its state in memory, and the database outlived it: `./local/synapse down`, then `up` |
+| `up` says the `provision` service did not complete | Provisioning failed: `docker compose -f local/compose.yml logs provision aws-emulator` names the error |
+| `up` says AWS Emulator stopped, or was recreated, and lost the stack's files | The emulator keeps its state in memory, and the database outlived it: `./local/synapse down`, then `up` |
+| A page on this machine gets 403 from `localhost.localstack.cloud:4566` | The front admits pages on `http://localhost` and `http://127.0.0.1`, on any port, as the buckets' CORS rules do; a page on another name is refused, as the emulator would |
 | `up` says a directory has too little free disk | Free space there, or in Docker's data root, which `docker system df` shows the use of |
 | A build fails while others run at once | The end of its log is above, and all of it is in `local/.state/build-<part>.log` |
 | The web client's build cannot resolve a package, with `SYNAPSE_LOCAL_REACT_CLIENT=1` | Your synapse-react-client needs a package its release does not: add it to the web client's `package.json` |

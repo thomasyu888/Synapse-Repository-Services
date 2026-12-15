@@ -39,7 +39,7 @@ services:
     command: [sh, -c, 'sed -i -e "s/port=\"8080\"/port=\"8888\"/" -e "s/port=\"8005\"/port=\"-1\"/" conf/server.xml && exec catalina.sh run']
     environment:
       # The REST API the web client and its server call, and the plain-http origins its page may call: the API and
-      # LocalStack's S3, which uploads go to directly
+      # the emulator's S3, which uploads go to directly
       CATALINA_OPTS: >-
         -Dorg.sagebionetworks.repositoryservice.endpoint=http://localhost:8080/services-repository-develop-SNAPSHOT/repo/v1
         '-Dorg.sagebionetworks.web.client.connect.src=http://localhost:8080 http://localhost.localstack.cloud:4566'

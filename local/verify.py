@@ -2,13 +2,14 @@
 
 1. the REST API answers, as the local stack;
 2. each test user with a password (/state/user.json, /state/users.json) signs in with it;
-3. a CSV file goes up through a presigned S3 URL (LocalStack), comes back with the same bytes, and the workers make its
-   preview, which LocalStack serves;
+3. a CSV file goes up through a presigned S3 URL (AWS Emulator), comes back with the same bytes, and the workers make
+   its preview, which the emulator serves;
 4. a table's rows go through a transaction and a query, which the workers serve through SNS and SQS;
 5. the local markdown service, which renders every notification, renders markdown;
-6. LocalStack has every queue Synapse-Stack-Builder names, and each that names a failure count has its dead-letter queue;
+6. the emulator has every queue Synapse-Stack-Builder names, and each that names a failure count has its dead-letter
+   queue;
 7. with the governance demo seeded (/state/demo.json, ./local/synapse seed --demo): who may download each tier's files
-   and query its table, each committee's queue, and the notifications, which stay in LocalStack's S3.
+   and query its table, each committee's queue, and the notifications, which stay in the emulator's S3.
 """
 import hashlib
 import json
@@ -80,11 +81,20 @@ def upload(project_id, content):
     return entity["id"]
 
 
+def signed(service):
+    """Headers that make a request to the emulator a signed one: with its auth off it checks no signature, but as AWS
+    does, it refuses a request that carries none."""
+    now = time.gmtime()
+    return {"Authorization": f"AWS4-HMAC-SHA256 Credential=test/{time.strftime('%Y%m%d', now)}/us-east-1/{service}/"
+                             "aws4_request, SignedHeaders=host, Signature=0",
+            "X-Amz-Date": time.strftime("%Y%m%dT%H%M%SZ", now), "X-Amz-Content-Sha256": "UNSIGNED-PAYLOAD"}
+
+
 def sqs(action, body):
-    # LocalStack routes a request by its X-Amz-Target, and checks no signature
+    # The emulator routes a request by its X-Amz-Target
     request = urllib.request.Request("http://localhost.localstack.cloud:4566/", data=json.dumps(body).encode(),
                                      method="POST", headers={"Content-Type": "application/x-amz-json-1.0",
-                                                             "X-Amz-Target": "AmazonSQS." + action})
+                                                             "X-Amz-Target": "AmazonSQS." + action, **signed("sqs")})
     with urllib.request.urlopen(request, timeout=60) as response:
         return json.loads(response.read())
 
@@ -107,7 +117,7 @@ def check_sign_ins():
 
 
 def preview_text(entity_id, token=TOKEN, timeout=120):
-    """The text of the file's preview, which a worker makes after the upload, served by LocalStack's S3."""
+    """The text of the file's preview, which a worker makes after the upload, served by the emulator's S3."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         status, url = status_of("GET", f"/entity/{entity_id}/filepreview?redirect=false", raw=True, token=token)
@@ -132,7 +142,7 @@ def check_queues():
             target = json.loads(policy.get("Attributes", {}).get("RedrivePolicy", "{}")).get("deadLetterTargetArn", "")
             if target.rpartition(":")[2] not in urls:
                 missing.append(f"{name}'s dead-letter queue")
-    check("LocalStack has every queue Synapse-Stack-Builder names, with its dead-letter queue", not missing,
+    check("the emulator has every queue Synapse-Stack-Builder names, with its dead-letter queue", not missing,
           ", ".join(missing))
 
 
@@ -150,10 +160,10 @@ def main():
         file_id = upload(project_id, content)
         _, url = call("GET", f"/entity/{file_id}/file?redirect=false", raw=True)
         downloaded = urllib.request.urlopen(url, timeout=60).read()
-        check("a file goes up and comes back through LocalStack's S3", downloaded == content,
+        check("a file goes up and comes back through the emulator's S3", downloaded == content,
               f"downloaded {downloaded[:60]!r} from {url.split('?')[0]}")
         preview = preview_text(file_id)
-        check("the workers make a CSV file's preview, which LocalStack's S3 serves", "greeting" in preview,
+        check("the workers make a CSV file's preview, which the emulator's S3 serves", "greeting" in preview,
               preview[:100] or "no preview within 2 minutes")
 
         _, column = call("POST", "/column", {"name": "n", "columnType": "INTEGER"})
@@ -235,7 +245,7 @@ def check_demo(demo):
     check("each tier's clinical table answers queries from those it allows, and no one else", not wrong_queries,
           ", ".join(wrong_queries))
     preview = preview_text(tiers["4"]["files"][0], tokens["researcher"])
-    check("researcher reads a Tier 4 CSV file's preview from LocalStack's S3", "participantId" in preview,
+    check("researcher reads a Tier 4 CSV file's preview from the emulator's S3", "participantId" in preview,
           preview[:100] or "no preview")
 
     with open("/state/users.json") as f:
@@ -255,14 +265,15 @@ def check_demo(demo):
     # A stack other than production writes each email to its S3 bucket, as <recipient>.json, in place of sending it
     recipients = []
     for _ in range(24):
-        with urllib.request.urlopen("http://localhost.localstack.cloud:4566/devdata.sagebase.org?list-type=2&max-keys=1000",
-                                    timeout=60) as response:
+        listing = urllib.request.Request("http://localhost.localstack.cloud:4566/devdata.sagebase.org?list-type=2&max-keys=1000",
+                                         headers=signed("s3"))
+        with urllib.request.urlopen(listing, timeout=60) as response:
             recipients = re.findall(r"<Key>([^<]*@[^<]*)\.json</Key>", response.read().decode(errors="replace"))
         if recipients:
             break
         time.sleep(5)
     outside = [r for r in recipients if not r.endswith("@example.org")]
-    check(f"the notifications are in LocalStack's S3 ({len(recipients)}), each to a test user", recipients and not outside,
+    check(f"the notifications are in the emulator's S3 ({len(recipients)}), each to a test user", recipients and not outside,
           f"to {outside[:3]}" if outside else "none within 2 minutes")
 
 

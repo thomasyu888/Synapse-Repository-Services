@@ -1,6 +1,6 @@
 ---
 #
-# Builds the checkout as a local stack on MySQL and LocalStack, with the frontends that up fetches (local/README.md), proves it works with
+# Builds the checkout as a local stack on MySQL and AWS Emulator, with the frontends that up fetches (local/README.md), proves it works with
 # ./local/synapse verify, seeds the governance demo, runs up and verify again on the running stack, and tears it down. It needs no AWS account
 # and no secret, so it runs on any pull request, a fork's included. It runs on every pull request that changes more
 # than documentation, since a startup AWS lookup added anywhere in the backend breaks the local stack.
@@ -45,14 +45,14 @@ jobs:
       - run: ./local/synapse up
       - run: ./local/synapse verify
       - run: ./local/synapse seed --demo
-      # A second up on the running stack keeps it, provisions LocalStack again, and seeds it again; verify then checks
+      # A second up on the running stack keeps it, provisions the emulator again, and seeds it again; verify then checks
       # the governance demo too
       - run: |
-          kept() { docker compose -f local/compose.yml ps -q mysql localstack backend | sort; }
+          kept() { docker compose -f local/compose.yml ps -q mysql aws-emulator backend | sort; }
           before=$(kept)
           ./local/synapse up --no-build && ./local/synapse verify
           [ "$before" = "$(kept)" ] || { echo "up recreated the running stack"; exit 1; }
       - if: failure()
-        run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend localstack
+        run: docker compose -f local/compose.yml logs --no-log-prefix --tail 300 backend aws-emulator aws provision
       - if: always()
         run: ./local/synapse down

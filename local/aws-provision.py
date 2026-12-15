@@ -1,17 +1,20 @@
-"""LocalStack ready hook: creates the S3 buckets, SNS topics, SQS queues and Firehose streams the local stack expects.
+"""Creates in AWS Emulator the S3 buckets, SNS topics, SQS queues and Firehose streams the local stack expects.
 
 The lists come from Synapse-Stack-Builder, which creates the same resources for a real stack:
 src/main/resources/templates/repo/sns-and-sqs-config.json and kinesis-log-streams.json, and
 templates/s3/s3-buckets-config.json, copied into /stack-builder by ./local/synapse. The queues and subscriptions are
-the template's (repo/sns-and-sqs-template.json.vpt): SNS envelopes, and a dead-letter queue where a queue names a
-failure count. LocalStack runs this on every start, since its state is in memory, and ./local/synapse up runs it again
-on a running LocalStack, so it creates what is missing and gives what exists the config's attributes.
+the template's (repo/sns-and-sqs-template.json.vpt): SNS envelopes, a queue policy that lets the subscribed topics
+send to the queue, and a dead-letter queue where a queue names a failure count. The backend starts only after this has
+run, and ./local/synapse up runs it again on a running stack, so it creates what is missing and gives what exists the
+config's attributes.
 """
 import json
+import os
 import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor
 
 import boto3
+from botocore.config import Config
 
 # The stack and instance that local/settings.xml gives the backend
 PROPERTIES = {element.tag.rpartition("}")[2]: element.text for element in ElementTree.parse("/settings.xml").iter()}
@@ -22,10 +25,12 @@ CORS = {"CORSRules": [{"AllowedOrigins": ["http://localhost:*", "http://127.0.0.
                        "AllowedMethods": ["GET", "PUT", "POST", "HEAD"],
                        "AllowedHeaders": ["*"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 3000}]}
 
-aws = {"endpoint_url": "http://localhost:4566", "region_name": "us-east-1",
+aws = {"endpoint_url": os.environ["AWS_ENDPOINT_URL"], "region_name": "us-east-1",
        "aws_access_key_id": "test", "aws_secret_access_key": "test"}
-s3, sns, sqs = boto3.client("s3", **aws), boto3.client("sns", **aws), boto3.client("sqs", **aws)
-firehose = boto3.client("firehose", **aws)
+# The emulator takes an S3 request only with the bucket in the path
+s3 = boto3.client("s3", config=Config(s3={"addressing_style": "path"}), **aws)
+sns, sqs = boto3.client("sns", **aws), boto3.client("sqs", **aws)
+firehose, iam = boto3.client("firehose", **aws), boto3.client("iam", **aws)
 
 with open("/stack-builder/sns-and-sqs-config.json") as f:
     messaging = json.load(f)
@@ -78,9 +83,33 @@ def queue(descriptor):
         dead_letter = create_queue(dead_letter_name, fifo)
         attributes["RedrivePolicy"] = json.dumps({"deadLetterTargetArn": queue_arn(dead_letter),
                                                   "maxReceiveCount": str(descriptor["deadLetterQueueMaxFailureCount"])})
-    arn = queue_arn(create_queue(name, attributes))
-    for topic_name in descriptor.get("subscribedTopicNames", []):
-        sns.subscribe(TopicArn=topics[topic_name], Protocol="sqs", Endpoint=arn)
+    url = create_queue(name, attributes)
+    arn = queue_arn(url)
+    sources = [topics[topic_name] for topic_name in descriptor.get("subscribedTopicNames", [])]
+    for source in sources:
+        sns.subscribe(TopicArn=source, Protocol="sqs", Endpoint=arn)
+    if sources:
+        # As in AWS, SNS delivers to a queue only when the queue's policy lets the topic send to it
+        sqs.set_queue_attributes(QueueUrl=url, Attributes={"Policy": json.dumps({
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Allow", "Principal": {"Service": "sns.amazonaws.com"}, "Action": "sqs:SendMessage",
+                           "Resource": arn, "Condition": {"ArnEquals": {"aws:SourceArn": sources}}}]})})
+
+
+def firehose_role():
+    """The ARN of the role Firehose delivers as, which, as in AWS, has to exist and may write the log bucket."""
+    name, bucket_arn = "synapse-local-firehose", f"arn:aws:s3:::{STACK}.log.sagebase.org"
+    try:
+        arn = iam.get_role(RoleName=name)["Role"]["Arn"]
+    except iam.exceptions.NoSuchEntityException:
+        arn = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps({
+            "Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "firehose.amazonaws.com"},
+                                                    "Action": "sts:AssumeRole"}]}))["Role"]["Arn"]
+    iam.put_role_policy(RoleName=name, PolicyName="deliver-to-log-bucket", PolicyDocument=json.dumps({
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Resource": [bucket_arn, f"{bucket_arn}/*"],
+                       "Action": ["s3:PutObject", "s3:GetBucketLocation", "s3:ListBucket", "s3:AbortMultipartUpload"]}]}))
+    return arn
 
 
 def stream(name):
@@ -90,8 +119,7 @@ def stream(name):
         firehose.create_delivery_stream(DeliveryStreamName=prefix, DeliveryStreamType="DirectPut",
                                         ExtendedS3DestinationConfiguration={
                                             "BucketARN": f"arn:aws:s3:::{STACK}.log.sagebase.org",
-                                            "RoleARN": "arn:aws:iam::000000000000:role/firehose",
-                                            "Prefix": f"{prefix}/records/"})
+                                            "RoleARN": role_arn, "Prefix": f"{prefix}/records/"})
     except firehose.exceptions.ResourceInUseException:
         pass  # made by an earlier run
 
@@ -102,6 +130,7 @@ with ThreadPoolExecutor(8) as pool:
     global_topics = list(pool.map(topic, messaging["snsGlobalTopicNames"]))
     topics = dict(zip(messaging["snsTopicNames"] + messaging["snsGlobalTopicNames"], stack_topics + global_topics))
     list(pool.map(queue, messaging["queueDescriptors"]))
+    role_arn = firehose_role()
     list(pool.map(stream, streams))
 print(f"synapse-local: {len(buckets)} buckets, {len(topics)} topics, {len(messaging['queueDescriptors'])} queues, "
       f"{len(streams)} streams")

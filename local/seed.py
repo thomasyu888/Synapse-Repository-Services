@@ -1,6 +1,6 @@
 """Seeds the local stack, and is safe to re-run.
 
-- Downloads are served by LocalStack, not CloudFront (the DATA_DOWNLOAD_THROUGH_CLOUDFRONT feature off).
+- Downloads are served by AWS Emulator, not CloudFront (the DATA_DOWNLOAD_THROUGH_CLOUDFRONT feature off).
 - The test user `local-user`, certified, in /state/user.json with its password and a fresh access token, and a
   synapseclient config for it in /state/synapseConfig.
 - A user for each role in /state/users.json, as {"<role>": {"userName", "userId", "accessToken", "password"}}: admin,

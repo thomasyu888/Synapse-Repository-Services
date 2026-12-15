@@ -1,6 +1,6 @@
 <!-- The local stack's configuration (stack dev, instance local). Maven reads it to build the checkout and to start cargo,
 	and the WARs read it again at startup, so every property here is a system property of the stack. Nothing here is a
-	real credential: AWS is LocalStack, which accepts any key. -->
+	real credential: AWS is AWS Emulator, whose auth is off, so it takes any key. -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
 	<profiles>
 		<profile>
@@ -22,7 +22,7 @@
 				<org.sagebionetworks.table.cluster.endpoint.0>mysql</org.sagebionetworks.table.cluster.endpoint.0>
 				<org.sagebionetworks.table.cluster.schema.0>devlocaltables</org.sagebionetworks.table.cluster.schema.0>
 
-				<!-- Integration points LocalStack's free edition lacks, or that need an account of their own -->
+				<!-- Integration points the emulator lacks, or that need an account of their own -->
 				<org.sagebionetworks.opensearch.enabled>false</org.sagebionetworks.opensearch.enabled>
 				<org.sagebionetworks.bedrock.enabled>false</org.sagebionetworks.bedrock.enabled>
 				<org.sagebionetworks.grid.websocket.enabled>false</org.sagebionetworks.grid.websocket.enabled>

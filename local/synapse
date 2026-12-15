@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A local Synapse stack, built from this checkout, on MySQL and LocalStack (local/README.md):
+# A local Synapse stack, built from this checkout, on MySQL and AWS Emulator (local/README.md):
 #
 #   ./local/synapse up        build the checkout and the frontends, start the stack, seed the test users (first run about 40 minutes)
 #   ./local/synapse restart   rebuild and restart, keeping the stack's data: everything, or the parts named (backend, web,
@@ -58,7 +58,7 @@ if [ -f .env ]; then
 fi
 absolute_frontends
 API=http://localhost:8080/services-repository-develop-SNAPSHOT
-# Real AWS answers LocalStack's fake key with these errors; LocalStack never does
+# Real AWS answers the stack's fake key with these errors; AWS Emulator, with its auth off, never does
 REAL_AWS_ERRORS='InvalidAccessKeyId|UnrecognizedClientException|security token included in the request is invalid'
 # The backend's errors when it calls a Sage service that local/settings.xml points at this machine
 SAGE_SERVICE_ERRORS='Fail to request markdown conversion|Could not fetch prod version info'
@@ -269,7 +269,7 @@ addresses() {
   Admin       HTTP basic admin:<local/.state/admin-secret> on GET $API/repo/v1/admin/user/1/token
   Test users  local/.state/users.json (admin, act, dataManager, contributor) and local/.state/user.json (local-user)
   Python      synapseclient.Synapse(configPath="$PWD/.state/synapseConfig"), or synapse --configPath $PWD/.state/synapseConfig
-  LocalStack  http://localhost.localstack.cloud:4566
+  AWS         http://localhost.localstack.cloud:4566 (AWS Emulator)
 EOF
 	[ -z "${SYNAPSE_LOCAL_WEB:-}" ] || echo "  Web client  http://localhost:8888 (local/README.md says how to sign in)"
 	[ -z "${SYNAPSE_LOCAL_MONOREPO:-}" ] || echo "  Sign-in     http://127.0.0.1:3000, and the OAuth consent page on http://127.0.0.1:3010"
@@ -342,25 +342,26 @@ case "${1:-}" in
 	up)
 		preflight
 		stack_builder_config
-		if running localstack; then
-			localstack=$("${DC[@]}" ps -q localstack)
-			"${DC[@]}" up -d --wait mysql localstack
-			# A change to LocalStack's configuration makes compose recreate it, empty, under the kept database
-			[ "$("${DC[@]}" ps -q localstack)" = "$localstack" ] \
-				|| die "up recreated LocalStack for a change to its configuration, which emptied it (it keeps its state in memory), while MySQL kept the stack's database. Start over with ./local/synapse down, then up."
-			# It provisioned itself when it started: create what Synapse-Stack-Builder has named since
-			"${DC[@]}" exec -T localstack python /etc/localstack/init/ready.d/provision.py
+		if running aws-emulator; then
+			emulator=$("${DC[@]}" ps -q aws-emulator)
+			"${DC[@]}" up -d --wait mysql aws-emulator aws
+			# A change to the emulator's configuration makes compose recreate it, empty, under the kept database
+			[ "$("${DC[@]}" ps -q aws-emulator)" = "$emulator" ] \
+				|| die "up recreated AWS Emulator for a change to its configuration, which emptied it (it keeps its state in memory), while MySQL kept the stack's database. Start over with ./local/synapse down, then up."
+			# Create what Synapse-Stack-Builder has named since the stack started
+			"${DC[@]}" run --rm --no-deps provision
 		else
-			# LocalStack keeps its state in memory, so one that stopped starts again empty, while MySQL kept the stack's
-			# database, which names files, wikis and table rows that were in LocalStack's S3
+			# The emulator keeps its state in memory, so one that stopped starts again empty, while MySQL kept the stack's
+			# database, which names files, wikis and table rows that were in the emulator's S3
 			if [ -n "$("${DC[@]}" ps -a -q mysql)" ]; then
 				"${DC[@]}" up -d --wait mysql
 				tables=$("${DC[@]}" exec -T mysql mysql -uroot -proot -N -e \
 					"SELECT 1 FROM information_schema.tables WHERE table_schema = 'devlocal' LIMIT 1" 2>/dev/null || true)
 				[ "$tables" != 1 ] \
-					|| die "LocalStack stopped, and lost the stack's files, wikis and table rows with it (it keeps them in memory), while MySQL kept the rest. Start over with ./local/synapse down, then up."
+					|| die "AWS Emulator stopped, and lost the stack's files, wikis and table rows with it (it keeps them in memory), while MySQL kept the rest. Start over with ./local/synapse down, then up."
 			fi
-			"${DC[@]}" up -d mysql localstack
+			say "Starting AWS Emulator (its first build downloads AWS's package)"
+			"${DC[@]}" up -d mysql aws-emulator aws
 		fi
 		if [ "${2:-}" != --no-build ]; then
 			build
@@ -405,8 +406,8 @@ case "${1:-}" in
 			policy=$(curl -sfI -m 30 http://localhost:8888/ | grep -i '^content-security-policy:' || true)
 			case "$policy" in
 				*"http://localhost:8080"*"http://localhost.localstack.cloud:4566"*)
-					echo "  OK    the web client answers, and its page may call the local API and upload to LocalStack's S3" ;;
-				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API or LocalStack's S3." ;;
+					echo "  OK    the web client answers, and its page may call the local API and upload to the emulator's S3" ;;
+				*) die "The web client does not answer on http://localhost:8888, or its policy blocks the local API or the emulator's S3." ;;
 			esac
 		fi
 		if [ -n "${SYNAPSE_LOCAL_MONOREPO:-}" ]; then
@@ -437,7 +438,7 @@ case "${1:-}" in
 		"${DC[@]}" run --rm --no-deps it bash local/backend.sh it "$@" 2>&1 | tee .state/it.log || rc=$?
 		backend_log "$since"
 		if grep -s -m 5 -E "$REAL_AWS_ERRORS" .state/it.log .state/backend.log "$reports"/*.txt; then
-			die "The tests, or the backend under them, reached real AWS instead of LocalStack (with the fake key, so nothing happened there); see the lines above."
+			die "The tests, or the backend under them, reached real AWS instead of the emulator (with the fake key, so nothing happened there); see the lines above."
 		fi
 		exit "$rc" ;;
 	seed)
