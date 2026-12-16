@@ -1,0 +1,140 @@
+package org.sagebionetworks.identity.keycloak;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.jboss.logging.Logger;
+import org.keycloak.component.ComponentModel;
+import org.keycloak.credential.CredentialInput;
+import org.keycloak.credential.CredentialInputValidator;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.RealmModel;
+import org.keycloak.models.UserCredentialModel;
+import org.keycloak.models.UserModel;
+import org.keycloak.models.credential.PasswordCredentialModel;
+import org.keycloak.storage.UserStorageProvider;
+import org.keycloak.storage.user.ImportedUserValidation;
+import org.sagebionetworks.identity.http.BrokerAdminClient;
+import org.sagebionetworks.identity.migration.LegacyUserMigrator;
+import org.sagebionetworks.identity.migration.MigrationResult;
+
+/**
+ * The {@code synapse-legacy} user-storage provider: Keycloak's counterpart of
+ * Cognito's user-migration trigger.
+ * <p>
+ * The snapshot import creates each legacy user locally, with an unverified
+ * snapshot email, attribute {@code synapseUserId} and its federation link set
+ * to this provider. When such a user signs in with a password, Keycloak asks
+ * this provider first. The provider checks the password once through
+ * {@link LegacyUserMigrator} and, on success:
+ * <ol>
+ * <li>clears the federation link, so later sign-ins use only Keycloak's own
+ * credential and never call Synapse;</li>
+ * <li>stores the password as the user's local credential;</li>
+ * <li>marks the email unverified and adds the {@code VERIFY_EMAIL} required
+ * action, so the code goes to the snapshot address;</li>
+ * <li>records a {@code MIGRATED} audit row with the broker (or logs it).</li>
+ * </ol>
+ * It never deletes users: {@link #validate} keeps every imported user.
+ */
+public class SynapseLegacyStorageProvider implements UserStorageProvider, CredentialInputValidator, ImportedUserValidation {
+
+	private static final Logger LOG = Logger.getLogger(SynapseLegacyStorageProvider.class);
+
+	public static final String SYNAPSE_USER_ID_ATTRIBUTE = "synapseUserId";
+
+	private final KeycloakSession session;
+	private final ComponentModel model;
+	private final LegacyUserMigrator migrator;
+	private final BrokerAdminClient broker;
+
+	public SynapseLegacyStorageProvider(KeycloakSession session, ComponentModel model, LegacyUserMigrator migrator,
+			BrokerAdminClient broker) {
+		this.session = session;
+		this.model = model;
+		this.migrator = migrator;
+		this.broker = broker;
+	}
+
+	/**
+	 * Keep every imported user as it is. Returning null here would make Keycloak
+	 * treat the user as invalid and possibly delete it.
+	 */
+	@Override
+	public UserModel validate(RealmModel realm, UserModel user) {
+		return user;
+	}
+
+	@Override
+	public boolean supportsCredentialType(String credentialType) {
+		return PasswordCredentialModel.TYPE.equals(credentialType);
+	}
+
+	/** A user still linked here has a password, held by legacy Synapse until it migrates. */
+	@Override
+	public boolean isConfiguredFor(RealmModel realm, UserModel user, String credentialType) {
+		return supportsCredentialType(credentialType) && isLinkedHere(user);
+	}
+
+	boolean isLinkedHere(UserModel user) {
+		return user.getFederationLink() != null && user.getFederationLink().equals(model.getId());
+	}
+
+	@Override
+	public boolean isValid(RealmModel realm, UserModel user, CredentialInput input) {
+		if (!supportsCredentialType(input.getType()) || !(input instanceof UserCredentialModel) || !isLinkedHere(user)) {
+			return false;
+		}
+		String password = input.getChallengeResponse();
+		String synapseUserId = user.getFirstAttribute(SYNAPSE_USER_ID_ATTRIBUTE);
+		MigrationResult result = migrator.migrate(user.getUsername(), password, synapseUserId);
+		if (!result.isMigrated()) {
+			LOG.infof("Legacy sign-in refused for %s (synapseUserId %s): %s", user.getUsername(), synapseUserId,
+					result.status());
+			return false;
+		}
+		completeMigration(user, password);
+		LOG.infof("Migrated legacy user %s (synapseUserId %s); email verification required", user.getUsername(),
+				synapseUserId);
+		recordMigration(realm, user, synapseUserId);
+		return true;
+	}
+
+	/**
+	 * Unlink first, so the credential update goes to Keycloak's own password
+	 * store rather than back to this provider.
+	 */
+	void completeMigration(UserModel user, String password) {
+		user.setFederationLink(null);
+		user.credentialManager().updateCredential(UserCredentialModel.password(password, false));
+		user.setEmailVerified(false);
+		user.addRequiredAction(UserModel.RequiredAction.VERIFY_EMAIL);
+	}
+
+	void recordMigration(RealmModel realm, UserModel user, String synapseUserId) {
+		if (broker == null) {
+			LOG.infof("AUDIT MIGRATED loginSub=%s synapseUserId=%s realm=%s", user.getId(), synapseUserId,
+					realm.getName());
+			return;
+		}
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("event", "MIGRATED");
+		row.put("loginSub", user.getId());
+		row.put("synapseUserId", synapseUserId);
+		row.put("outcome", "PASSWORD_MIGRATED");
+		try {
+			var r = broker.appendAudit(row);
+			if (!r.isSuccess()) {
+				LOG.warnf("Broker audit for MIGRATED %s answered %d: %s", user.getId(), r.status(), r.body());
+			}
+		} catch (RuntimeException e) {
+			LOG.warnf("Broker audit for MIGRATED %s failed (%s); AUDIT MIGRATED loginSub=%s synapseUserId=%s",
+					user.getId(), e.getMessage(), user.getId(), synapseUserId);
+		}
+	}
+
+	@Override
+	public void close() {
+		// nothing held
+	}
+}
